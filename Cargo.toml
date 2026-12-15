@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,8 +13,11 @@ homepage = "https://oss.bowerbird.si/json-diff/"
 authors = ["Bowerbird SI"]
 
 [workspace.dependencies]
-# The framework, when a crate needs it (add `laravel-rust.workspace = true` to that crate):
-# laravel-rust = { version = "0.3", default-features = false }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+thiserror = "2"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"

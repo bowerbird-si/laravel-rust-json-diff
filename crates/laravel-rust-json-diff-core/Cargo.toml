@@ -1,0 +1,24 @@
+[package]
+name = "laravel-rust-json-diff-core"
+description = "Rust port of swaggest/json-diff: framework-free JSON diff, rearrange, RFC 6902 patch, RFC 7396 merge patch, and RFC 6901 pointer. Community package, not affiliated with Laravel."
+documentation = "https://docs.rs/laravel-rust-json-diff-core"
+readme = "README.md"
+keywords = ["laravel", "json-diff", "json-patch", "json-pointer", "swaggest"]
+categories = ["encoding", "web-programming"]
+include = ["src/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,34 @@
+[package]
+name = "laravel-rust-json-diff-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+laravel-rust-json-diff-core = { path = "../crates/laravel-rust-json-diff-core" }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+
+[[bin]]
+name = "patch_untrusted"
+path = "fuzz_targets/patch_untrusted.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pointer_and_merge"
+path = "fuzz_targets/pointer_and_merge.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "diff_untrusted"
+path = "fuzz_targets/diff_untrusted.rs"
+test = false
+doc = false
+bench = false

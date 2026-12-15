@@ -72,7 +72,11 @@ function encodeFixture($data): string
 {
     return json_encode(
         $data,
-        JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+        JSON_PRETTY_PRINT
+            | JSON_UNESCAPED_SLASHES
+            | JSON_UNESCAPED_UNICODE
+            | JSON_PRESERVE_ZERO_FRACTION
+            | JSON_THROW_ON_ERROR
     ) . "\n";
 }
 
@@ -235,7 +239,10 @@ function runDiffCase(\stdClass $case): array
         'modified_new' => $diff->getModifiedNew(),
         'modified_diff' => $modifiedDiff,
         'rearranged' => $diff->getRearranged(),
-        'rearranged_json' => json_encode($diff->getRearranged(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        'rearranged_json' => json_encode(
+            $diff->getRearranged(),
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION
+        ),
         'patch' => $patchExport,
         'merge_patch' => $diff->getMergePatch(),
     ];
