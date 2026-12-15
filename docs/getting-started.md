@@ -13,7 +13,7 @@ Add the adapter crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust-json-diff = { git = "https://github.com/bowerbird-si/laravel-rust-json-diff" }
+laravel-rust-json-diff = "0.1"
 serde_json = { version = "1", features = ["preserve_order"] }
 ```
 
@@ -21,7 +21,7 @@ If you do not need Laravel integration, depend on the framework-free core crate 
 
 ```toml
 [dependencies]
-laravel-rust-json-diff-core = { git = "https://github.com/bowerbird-si/laravel-rust-json-diff" }
+laravel-rust-json-diff-core = "0.1"
 serde_json = { version = "1", features = ["preserve_order"] }
 ```
 

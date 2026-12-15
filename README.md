@@ -1,7 +1,7 @@
 # laravel-rust-json-diff
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-json-diff/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-json-diff/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://github.com/bowerbird-si/laravel-rust-json-diff/blob/main/docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20150%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-json-diff/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-json-diff/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-json-diff?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-json-diff) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-json-diff?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-json-diff) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20150%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
 <!-- /kit:badges -->
 
 Rust port of [`swaggest/json-diff`](https://github.com/swaggest/json-diff): JSON diff, rearrange, RFC 6902 patch, RFC 7396 merge patch, and RFC 6901 pointer.
@@ -12,7 +12,7 @@ It compares JSON documents while preserving key order, rearranges arrays to mini
 
 ```toml
 [dependencies]
-laravel-rust-json-diff = { git = "https://github.com/bowerbird-si/laravel-rust-json-diff" }
+laravel-rust-json-diff = "0.1"
 serde_json = { version = "1", features = ["preserve_order"] }
 ```
 
