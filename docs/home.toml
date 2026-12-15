@@ -1,5 +1,5 @@
 tagline = "Rust port of swaggest/json-diff: JSON diff, rearrange, RFC 6902 patch, RFC 7396 merge patch, and RFC 6901 pointer."
-lead = "Compares JSON documents with key-order preservation and array rearrangement, generates and applies RFC 6902 JSON Patch and RFC 7396 JSON Merge Patch payloads, evaluates RFC 6901 JSON Pointers, and enforces depth, size, node, and op-count limits for untrusted inputs. Verified against 133 PHP parity fixtures including RFC 6902, RFC 7396, and RFC 6901 example vectors."
+lead = "Compares JSON documents with key-order preservation and array rearrangement, generates and applies RFC 6902 JSON Patch and RFC 7396 JSON Merge Patch payloads, evaluates RFC 6901 JSON Pointers, and enforces depth, size, node, work, and op-count limits for untrusted inputs. Verified against 148 PHP parity fixtures including RFC 6902, RFC 7396, and RFC 6901 example vectors."
 install = "cargo add --git https://github.com/bowerbird-si/laravel-rust-json-diff laravel-rust-json-diff"
 
 [[feature]]

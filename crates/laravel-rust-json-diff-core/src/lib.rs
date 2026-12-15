@@ -9,7 +9,7 @@
 //! # Quick start
 //!
 //! ```
-//! use laravel_rust_json_diff_core::{DiffOptions, JsonDiff, JsonMergePatch, JsonPatch};
+//! use laravel_rust_json_diff_core::{DiffOptions, JsonDiff, JsonMergePatch};
 //! use serde_json::json;
 //!
 //! let original = json!({"a": 1, "b": 2});
@@ -49,7 +49,8 @@ pub use error::{Error, JsonPointerError, LimitError, PathField};
 pub use hash::JsonHash;
 pub use limits::{
     DEFAULT_MAX_DEPTH, DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_NODES, DEFAULT_MAX_PATCH_OPS,
-    DEFAULT_MAX_POINTER_SEGMENTS, DEFAULT_MAX_REGEX_SIZE, Limits, ValueMetrics,
+    DEFAULT_MAX_POINTER_SEGMENTS, DEFAULT_MAX_REGEX_SIZE, DEFAULT_MAX_WORK_STEPS, HARD_MAX_DEPTH, Limits,
+    ValueMetrics,
 };
 pub use merge_patch::JsonMergePatch;
 pub use patch::{JsonPatch, PatchFlags, PatchOp};

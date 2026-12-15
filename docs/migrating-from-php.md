@@ -20,7 +20,7 @@ Map classes, methods, option constants, and exceptions from `swaggest/json-diff`
 | `$patch->apply($doc, true)` | `patch.apply(&mut doc)?` |
 | `$patch->apply($doc, false)` | `patch.apply_continue_on_error(&mut doc)` |
 | `JsonMergePatch::apply($doc, $patch)` | `JsonMergePatch::apply(&mut doc, &patch)?` |
-| `JsonPointer::escapeSegment($k, $uri)` | `JsonPointer::escape_segment(k, uri)` |
+| `JsonPointer::escapeSegment($k, $uri)` | `JsonPointer::escape_segment(k, uri)` (or `escape_segment_php_compat`) |
 | `JsonPointer::buildPath($segs, $uri)` | `JsonPointer::build_path(&segs, uri)` |
 | `JsonPointer::splitPath($path)` | `JsonPointer::split_path(path)?` |
 | `JsonPointer::get($doc, $segs)` / `getByPointer($doc, $p)` | `JsonPointer::get(&doc, &segs)?` / `get_by_pointer(&doc, p)?` |
@@ -64,16 +64,20 @@ fn apply_diff(original: &mut Value, updated: &Value) -> Result<(), Error> {
 
 ## Deliberate differences from PHP
 
-### Diverged abilities (in `parity.toml`)
+Every diverged row in [`parity.toml`](../parity.toml) is listed below:
 
-1. **`JsonDiff::TOLERATE_ASSOCIATIVE_ARRAYS` (`diff.option.tolerate_associative_arrays`):** Rust's `serde_json::Value` always distinguishes JSON objects from JSON arrays at the type level. The `DiffOptions::TOLERATE_ASSOCIATIVE_ARRAYS` constant is accepted as a no-op so port code can map option masks cleanly.
-2. **`JsonPatch::TOLERATE_ASSOCIATIVE_ARRAYS` (`patch.flags.tolerate_associative_arrays`):** Same reason as above; `PatchFlags::TOLERATE_ASSOCIATIVE_ARRAYS` is accepted as a no-op.
-3. **Arbitrary PHP class instances in `JsonPointer` (`pointer.php_objects`):** Rust operates on `serde_json::Value` rather than dynamic PHP objects with `__get`/`__set`/`__isset`/`__unset` magic methods. Serialize custom structs with `serde_json::to_value` before calling `JsonPointer`.
-
-### Safety and RFC refinements
-
-- **Atomic `JsonPatch::apply`:** On error in default mode (`stop_on_error = true`), PHP may leave earlier operations applied to `$original`. Rust executes against a working copy and commits only when all operations succeed, matching RFC 6902 Section 5.
-- **Bounded untrusted inputs:** Every operation enforces [`Limits`](configuration.md#core-limits-builder) (`max_depth`, `max_document_bytes`, `max_nodes`, `max_patch_ops`, `max_pointer_segments`, `max_regex_size`) to prevent stack overflows and `copy`-bomb memory exhaustion.
-- **Dense JSON arrays after `REARRANGE_ARRAYS` shrink:** When `REARRANGE_ARRAYS` removes an earlier element from an array, PHP's internal sparse-indexed array can serialize as a JSON object (`{"1": ..., "2": ...}`) in `getRearranged()` and `getMergePatch()`. Rust always returns a valid dense JSON array while producing the same diff counts and RFC 6902 patch.
-- **RFC 7396 non-object target with `{}` or null-only patch:** `JsonMergePatch::apply([1, 2], {})` and `JsonMergePatch::apply([1, 2], {"a": null})` both produce `{}` per RFC 7396 Section 2 (PHP left `[1, 2]` unchanged when no non-null member was present).
-- **Regex syntax in `JsonValueReplace`:** Pass standard Rust regular expressions (for example `".*/data/.*"`) rather than PHP PCRE-delimited patterns (`"~.*/data/.*~"`).
+1. **`TOLERATE_ASSOCIATIVE_ARRAYS` flags (`diff.option.tolerate_associative_arrays`, `patch.flags.tolerate_associative_arrays`, `pointer.flags.tolerate_associative_arrays`):** Rust's `serde_json::Value` always distinguishes JSON objects from JSON arrays at the type level. All three constants are accepted as no-ops so ported option masks compile cleanly.
+2. **Arbitrary PHP class instances in `JsonPointer` (`pointer.php_objects`):** Rust operates on `serde_json::Value` rather than dynamic PHP objects with `__get`/`__set`/`__isset`/`__unset` magic methods. Serialize custom structs with `serde_json::to_value` before calling `JsonPointer`.
+3. **`SKIP_JSON_MERGE_PATCH` return value (`diff.option.skip_json_merge_patch`):** With `DiffOptions::SKIP_JSON_MERGE_PATCH` (or `STOP_ON_DIFF`), `JsonDiff::merge_patch()` returns `None` instead of PHP's `{}` fallback, distinguishing a skipped merge patch from a valid empty object patch.
+4. **Object↔array transitions in `JsonDiff` (`diff.object_array_transition`):** When a value transitions between a JSON object and a JSON array, Rust emits a whole-value replacement in the generated RFC 6902 patch and the full target container in the merge patch so round-trip application preserves the target container type, whereas PHP iterates members in the same namespace.
+5. **Dense JSON arrays after `REARRANGE_ARRAYS` shrink (`diff.rearrange_shrink_dense`):** When `REARRANGE_ARRAYS` removes earlier elements from an array, PHP's internal sparse-indexed array can serialize as a JSON object (`{"1": ..., "2": ...}`) in `getRearranged()` and `getMergePatch()`. Rust always returns a valid dense JSON array.
+6. **RFC 6902 `test` equality (`patch.apply.test_rfc6902_equality`):** `test` compares containers by type (`{}` != `[]`) and compares JSON numbers by exact mathematical value (`1 == 1.0`, without `i64 -> f64` rounding) per RFC 6902 Section 4.6, whereas PHP delegates to `JsonDiff` which treats `{}` as equal to `[]` and rejects `1` vs `1.0`.
+7. **Atomic `JsonPatch::apply` and transactional continue mode (`patch.apply.atomic_rollback`):** On error in default stop-on-error mode, Rust executes against a working copy and commits only when all operations succeed per RFC 6902 Section 5. In continue-on-error mode, each individual operation is transactional and hard limit failures abort immediately without leaving partial edits behind.
+8. **Strict RFC 6902 JSON-string pointers (`patch.flags.uri_fragment_pointers`):** `JsonPatch::apply` accepts only JSON-string pointers (`/...`) by default per RFC 6902. Pass `PatchFlags::ALLOW_URI_FRAGMENT_POINTERS` to opt into `#/...` URI fragment pointers (set automatically by `JsonDiff` when `DiffOptions::JSON_URI_FRAGMENT_ID` is enabled).
+9. **Redacted patch error metadata (`patch.errors.metadata`):** PHP's patch exceptions (`InvalidFieldTypeException`, `MissingFieldException`, `UnknownOperationException`, `PathException`, `PatchTestOperationFailedException`) map to typed `Error` variants carrying bounded metadata (`op_index`, `field`, `op`, `path`, `actual_kind`) while redacting raw document and operation values from error values and `Debug` output.
+10. **RFC 7396 non-object target with `{}` or null-only patch (`merge_patch.apply.non_object_empty_patch`):** `JsonMergePatch::apply([1, 2], {})` and `JsonMergePatch::apply([1, 2], {"a": null})` both produce `{}` per RFC 7396 Section 2 (PHP left `[1, 2]` unchanged when no non-null member was present).
+11. **Unchanged non-object roots and null members in merge patch generation (`merge_patch.diff.unchanged_and_null_members`):** For unchanged scalars or arrays, `JsonDiff::merge_patch()` returns the target value rather than PHP's `{}` (which would turn the scalar or array into an empty object on apply). `JsonMergePatch::diff` also returns `Error::UnrepresentableMergePatch` when adding or setting an object member to `null` because RFC 7396 reserves `null` for deletion.
+12. **RFC 6901 URI fragment encoding and strict escapes (`pointer.uri_fragment_rfc3986`):** `JsonPointer::escape_segment(k, true)` uses RFC 3986 `%20` for spaces (use `escape_segment_php_compat` if you specifically need PHP's `+` form encoding). `split_path` percent-decodes URI fragments once before splitting, preserves literal `+`, rejects malformed `%XX` escapes and invalid UTF-8, and rejects invalid tilde escapes (`~2` or trailing `~`).
+13. **Root pointer removal (`pointer.remove.root`):** Removing the root pointer (`""`) returns `JsonPointerError::CannotRemoveRoot` rather than silently succeeding while leaving the root unchanged.
+14. **Regex syntax in `JsonValueReplace` (`value_replace.path_filter_regex`):** Pass standard Rust regular expressions (for example `".*/data/.*"`) rather than PHP PCRE-delimited patterns (`"~.*/data/.*~"`). Both raw pattern length and compiled size are bounded by `max_regex_size`.
+15. **Bounded untrusted inputs:** Every operation enforces [`Limits`](configuration.md#core-limits-builder) (`max_depth`, `max_document_bytes`, `max_nodes`, `max_patch_ops`, `max_pointer_segments`, `max_regex_size`, `max_work_steps`) to prevent stack overflows, memory amplification, and quadratic work.

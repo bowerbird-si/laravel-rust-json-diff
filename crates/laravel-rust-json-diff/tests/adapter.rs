@@ -3,7 +3,8 @@
 
 use laravel::Application;
 use laravel_rust_json_diff::{
-    ConfigError, DiffOptions, Error, JsonDiffConfig, JsonDiffService, JsonDiffServiceProvider, LimitError,
+    ConfigError, DiffOptions, Error, HARD_MAX_DEPTH, JsonDiffConfig, JsonDiffService,
+    JsonDiffServiceProvider, LimitError,
 };
 use serde_json::json;
 
@@ -74,6 +75,22 @@ fn config_validate_reports_zero_limits() {
     let mut cfg = JsonDiffConfig::default();
     cfg.max_nodes = 0;
     assert_eq!(cfg.validate(), Err(ConfigError::ZeroLimit("JSON_DIFF_MAX_NODES")));
+
+    let mut work_cfg = JsonDiffConfig::default();
+    work_cfg.max_work_steps = 0;
+    assert_eq!(
+        work_cfg.validate(),
+        Err(ConfigError::ZeroLimit("JSON_DIFF_MAX_WORK_STEPS"))
+    );
+    assert_eq!(
+        JsonDiffService::try_new(work_cfg).unwrap_err(),
+        ConfigError::ZeroLimit("JSON_DIFF_MAX_WORK_STEPS")
+    );
+
+    let mut huge_depth = JsonDiffConfig::default();
+    huge_depth.max_depth = HARD_MAX_DEPTH * 10;
+    let service = JsonDiffService::try_new(huge_depth).expect("valid config");
+    assert_eq!(service.limits().effective_max_depth(), HARD_MAX_DEPTH);
 }
 
 #[test]

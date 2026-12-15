@@ -120,11 +120,81 @@
       "pointer": "/c%d"
     },
     {
+      "id": "pointer-rfc6901-s5-caret-key",
+      "rfc_ref": "RFC 6901 Section 5",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "/e^f"
+    },
+    {
+      "id": "pointer-rfc6901-s5-pipe-key",
+      "rfc_ref": "RFC 6901 Section 5",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "/g|h"
+    },
+    {
+      "id": "pointer-rfc6901-s5-backslash-key",
+      "rfc_ref": "RFC 6901 Section 5",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "/i\\j"
+    },
+    {
+      "id": "pointer-rfc6901-s5-quote-key",
+      "rfc_ref": "RFC 6901 Section 5",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "/k\"l"
+    },
+    {
+      "id": "pointer-rfc6901-s5-space-key",
+      "rfc_ref": "RFC 6901 Section 5",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "/ "
+    },
+    {
       "id": "pointer-rfc6901-s5-space-and-tilde",
       "rfc_ref": "RFC 6901 Section 5",
       "op": "get",
       "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
       "pointer": "/m~0n"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-root",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-foo",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/foo"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-foo-0",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/foo/0"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-empty-key",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-slash-key",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/a~1b"
     },
     {
       "id": "pointer-rfc6901-s6-uri-percent-key",
@@ -134,11 +204,46 @@
       "pointer": "#/c%25d"
     },
     {
+      "id": "pointer-rfc6901-s6-uri-caret-key",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/e%5Ef"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-pipe-key",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/g%7Ch"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-backslash-key",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/i%5Cj"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-quote-key",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/k%22l"
+    },
+    {
       "id": "pointer-rfc6901-s6-uri-space-key",
       "rfc_ref": "RFC 6901 Section 6",
       "op": "get",
       "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
       "pointer": "#/%20"
+    },
+    {
+      "id": "pointer-rfc6901-s6-uri-tilde-key",
+      "rfc_ref": "RFC 6901 Section 6",
+      "op": "get",
+      "doc": {"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, "g|h": 4, "i\\j": 5, "k\"l": 6, " ": 7, "m~n": 8},
+      "pointer": "#/m~0n"
     },
     {
       "id": "pointer-get-numeric-object-key",

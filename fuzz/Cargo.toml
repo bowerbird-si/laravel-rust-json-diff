@@ -32,3 +32,10 @@ path = "fuzz_targets/diff_untrusted.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "replace_untrusted"
+path = "fuzz_targets/replace_untrusted.rs"
+test = false
+doc = false
+bench = false

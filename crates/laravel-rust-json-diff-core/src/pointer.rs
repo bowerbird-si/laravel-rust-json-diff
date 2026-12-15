@@ -1,9 +1,11 @@
 // Ported from swaggest/json-diff v3.12.1 (MIT): https://github.com/swaggest/json-diff
 
-//! RFC 6901 JSON Pointer parsing, formatting, and value lookup/mutation.
+//! RFC 6901 JSON Pointer parsing, formatting, and bounded value lookup/mutation.
 
-use crate::error::{JsonPointerError, LimitError};
-use crate::limits::{Limits, measure_value};
+use crate::error::{JsonPointerError, LimitError, bound_token};
+use crate::limits::{
+    Limits, ValueMetrics, check_delta, drop_value_iteratively, escaped_json_str_len, measure_value,
+};
 use serde_json::{Map, Value};
 use std::ops::{BitOr, BitOrAssign};
 
@@ -77,23 +79,26 @@ impl JsonPointer {
     /// Escapes a single path segment for JSON Pointer representation.
     ///
     /// Mirrors `JsonPointer::escapeSegment($key, $isURIFragmentId = false)`.
-    /// When `uri_fragment` is `true`, uses PHP `urlencode`-compatible percent-encoding
-    /// with `%7E` replaced by `~0` and `%2F` replaced by `~1`.
+    /// When `uri_fragment` is `true`, uses RFC 3986 / RFC 6901 §6 percent-encoding (`%20` for
+    /// space, preserving literal unreserved characters) with `~` encoded as `~0` and `/` as `~1`.
     #[must_use]
     pub fn escape_segment(key: &str, uri_fragment: bool) -> String {
+        let escaped = escape_rfc6901_chars(key);
         if uri_fragment {
-            let encoded = php_urlencode(key);
-            encoded.replace("%7E", "~0").replace("%2F", "~1")
+            rfc3986_fragment_encode(&escaped)
         } else {
-            let mut out = String::with_capacity(key.len());
-            for ch in key.chars() {
-                match ch {
-                    '~' => out.push_str("~0"),
-                    '/' => out.push_str("~1"),
-                    other => out.push(other),
-                }
-            }
-            out
+            escaped
+        }
+    }
+
+    /// Escapes a path segment using PHP `urlencode` form encoding (`+` for space) for legacy
+    /// compatibility with PHP `swaggest/json-diff`.
+    #[must_use]
+    pub fn escape_segment_php_compat(key: &str, uri_fragment: bool) -> String {
+        if uri_fragment {
+            php_urlencode(key).replace("%7E", "~0").replace("%2F", "~1")
+        } else {
+            escape_rfc6901_chars(key)
         }
     }
 
@@ -110,56 +115,27 @@ impl JsonPointer {
         result
     }
 
-    /// Splits a JSON Pointer string (JSON string `/...` or URI fragment `#/...`) into unescaped
-    /// segments using default [`Limits`].
+    /// Splits a JSON Pointer string (JSON string `/...` or RFC 6901 §6 URI fragment `#/...`)
+    /// into unescaped segments using default [`Limits`].
     ///
-    /// Mirrors `JsonPointer::splitPath($path)`.
+    /// Mirrors `JsonPointer::splitPath($path)`. Strictly validates `~0`/`~1` escape sequences,
+    /// `%XX` hex escapes, and UTF-8 in URI fragments, and preserves literal `+` per RFC 6901 §6.
     pub fn split_path(path: &str) -> Result<Vec<String>, JsonPointerError> {
         Self::split_path_with_limits(path, &Limits::default())
     }
 
     /// Splits a JSON Pointer string into unescaped segments while enforcing `limits`.
     pub fn split_path_with_limits(path: &str, limits: &Limits) -> Result<Vec<String>, JsonPointerError> {
-        if path.len() > limits.max_document_bytes() {
-            return Err(LimitError::DocumentBytesExceeded {
-                size: path.len(),
-                limit: limits.max_document_bytes(),
-            }
-            .into());
-        }
+        split_path_inner(path, true, limits)
+    }
 
-        let mut parts = path.split('/');
-        let first = parts.next().unwrap_or("");
-        let is_uri_fragment = match first {
-            "#" => true,
-            "" => false,
-            _ => {
-                return Err(JsonPointerError::InvalidPrefix {
-                    path: path.to_owned(),
-                });
-            }
-        };
-
-        let mut segments = Vec::new();
-        for raw in parts {
-            let next_count = segments.len().saturating_add(1);
-            if next_count > limits.max_pointer_segments() {
-                return Err(LimitError::PointerSegmentsExceeded {
-                    count: next_count,
-                    limit: limits.max_pointer_segments(),
-                }
-                .into());
-            }
-            let decoded = if is_uri_fragment {
-                let url_decoded = php_urldecode(raw);
-                unescape_segment(&url_decoded)
-            } else {
-                unescape_segment(raw)
-            };
-            segments.push(decoded);
-        }
-
-        Ok(segments)
+    /// Splits an RFC 6901 JSON string pointer (`""` or `/...`), rejecting URI fragment `#`
+    /// pointers. Used by RFC 6902 [`crate::JsonPatch`] by default.
+    pub fn split_json_string_path_with_limits(
+        path: &str,
+        limits: &Limits,
+    ) -> Result<Vec<String>, JsonPointerError> {
+        split_path_inner(path, false, limits)
     }
 
     /// Retrieves a reference to the value at `segments` within `holder` using default [`Limits`].
@@ -182,9 +158,9 @@ impl JsonPointer {
             }
             .into());
         }
-        if segments.len() > limits.max_depth() {
+        if segments.len() > limits.effective_max_depth() {
             return Err(LimitError::DepthExceeded {
-                limit: limits.max_depth(),
+                limit: limits.effective_max_depth(),
             }
             .into());
         }
@@ -194,19 +170,23 @@ impl JsonPointer {
             let key = seg.as_ref();
             match current {
                 Value::Object(map) => {
-                    current = map
-                        .get(key)
-                        .ok_or_else(|| JsonPointerError::KeyNotFound { key: key.to_owned() })?;
+                    current = map.get(key).ok_or_else(|| JsonPointerError::KeyNotFound {
+                        key: bound_token(key),
+                    })?;
                 }
                 Value::Array(arr) => {
-                    let idx = parse_canonical_array_index(key)
-                        .ok_or_else(|| JsonPointerError::KeyNotFound { key: key.to_owned() })?;
-                    current = arr
-                        .get(idx)
-                        .ok_or_else(|| JsonPointerError::KeyNotFound { key: key.to_owned() })?;
+                    let idx =
+                        parse_canonical_array_index(key).ok_or_else(|| JsonPointerError::KeyNotFound {
+                            key: bound_token(key),
+                        })?;
+                    current = arr.get(idx).ok_or_else(|| JsonPointerError::KeyNotFound {
+                        key: bound_token(key),
+                    })?;
                 }
                 _ => {
-                    return Err(JsonPointerError::KeyNotFound { key: key.to_owned() });
+                    return Err(JsonPointerError::KeyNotFound {
+                        key: bound_token(key),
+                    });
                 }
             }
         }
@@ -232,7 +212,8 @@ impl JsonPointer {
 
     /// Inserts or sets `value` at `segments` in `holder` using default [`Limits`].
     ///
-    /// Mirrors `JsonPointer::add(&$holder, $pathItems, $value, $flags)`.
+    /// Mirrors `JsonPointer::add(&$holder, $pathItems, $value, $flags)` (in PHP `$flags` defaults
+    /// to `JsonPointer::RECURSIVE_KEY_CREATION`).
     pub fn add<S: AsRef<str>>(
         holder: &mut Value,
         segments: &[S],
@@ -243,6 +224,10 @@ impl JsonPointer {
     }
 
     /// Inserts or sets `value` at `segments` in `holder` while enforcing `limits`.
+    ///
+    /// Validates `holder`, `value`, destination reachability, and projected aggregate metrics
+    /// **before** mutating `holder` so any error leaves `holder` unmodified and rejected owned
+    /// values are dropped iteratively without call-stack recursion.
     pub fn add_with_limits<S: AsRef<str>>(
         holder: &mut Value,
         segments: &[S],
@@ -250,27 +235,90 @@ impl JsonPointer {
         flags: PointerFlags,
         limits: &Limits,
     ) -> Result<(), JsonPointerError> {
+        let base_metrics = match measure_value(holder, limits) {
+            Ok(m) => m,
+            Err(e) => {
+                drop_value_iteratively(value);
+                return Err(e.into());
+            }
+        };
+        let _ = Self::add_with_metrics(holder, segments, value, flags, base_metrics, limits)?;
+        Ok(())
+    }
+
+    /// Internal transactional `add` that reuses pre-measured `base_metrics` (avoiding full
+    /// document rescans in [`crate::JsonPatch`]) and returns the updated [`ValueMetrics`].
+    pub(crate) fn add_with_metrics<S: AsRef<str>>(
+        holder: &mut Value,
+        segments: &[S],
+        value: Value,
+        flags: PointerFlags,
+        base_metrics: ValueMetrics,
+        limits: &Limits,
+    ) -> Result<ValueMetrics, JsonPointerError> {
         if segments.len() > limits.max_pointer_segments() {
+            drop_value_iteratively(value);
             return Err(LimitError::PointerSegmentsExceeded {
                 count: segments.len(),
                 limit: limits.max_pointer_segments(),
             }
             .into());
         }
-        let val_metrics = measure_value(&value, limits)?;
-        if segments.len().saturating_add(val_metrics.depth) > limits.max_depth() {
-            return Err(LimitError::DepthExceeded {
-                limit: limits.max_depth(),
+
+        let val_metrics = match measure_value(&value, limits) {
+            Ok(m) => m,
+            Err(e) => {
+                drop_value_iteratively(value);
+                return Err(e.into());
             }
-            .into());
+        };
+
+        let preflight = match preflight_add(holder, segments, flags, limits) {
+            Ok(p) => p,
+            Err(e) => {
+                drop_value_iteratively(value);
+                return Err(e);
+            }
+        };
+
+        if preflight.skip_write {
+            drop_value_iteratively(value);
+            return Ok(base_metrics);
         }
 
-        add_recursive(holder, segments, value, flags)
+        let added_total = ValueMetrics {
+            nodes: val_metrics.nodes.saturating_add(preflight.created_nodes),
+            estimated_bytes: val_metrics
+                .estimated_bytes
+                .saturating_add(preflight.created_bytes),
+            depth: val_metrics.depth,
+        };
+
+        let next_metrics = match check_delta(
+            base_metrics,
+            preflight.replaced_metrics,
+            added_total,
+            preflight.extra_bytes,
+            segments.len(),
+            limits,
+        ) {
+            Ok(m) => m,
+            Err(e) => {
+                drop_value_iteratively(value);
+                return Err(e.into());
+            }
+        };
+
+        // Preflight succeeded: perform the mutation (depth already bounded by effective_max_depth).
+        add_mut_checked(holder, segments, value, flags)?;
+        Ok(next_metrics)
     }
 
     /// Removes and returns the value at `segments` in `holder` using default [`Limits`].
     ///
     /// Mirrors `JsonPointer::remove(&$holder, $pathItems, $flags)`.
+    /// Rejects removing the root document (`segments.is_empty()`) with
+    /// [`JsonPointerError::CannotRemoveRoot`].
     pub fn remove<S: AsRef<str>>(
         holder: &mut Value,
         segments: &[S],
@@ -283,9 +331,21 @@ impl JsonPointer {
     pub fn remove_with_limits<S: AsRef<str>>(
         holder: &mut Value,
         segments: &[S],
-        _flags: PointerFlags,
+        flags: PointerFlags,
         limits: &Limits,
     ) -> Result<Value, JsonPointerError> {
+        measure_value(holder, limits)?;
+        Self::remove_unchecked_holder(holder, segments, flags, limits).map(|(val, _)| val)
+    }
+
+    /// Internal `remove` for callers that already validated `holder` against `limits`.
+    /// Returns `(removed_value, removed_overhead_bytes_and_shift_cost)`.
+    pub(crate) fn remove_unchecked_holder<S: AsRef<str>>(
+        holder: &mut Value,
+        segments: &[S],
+        _flags: PointerFlags,
+        limits: &Limits,
+    ) -> Result<(Value, RemoveCost), JsonPointerError> {
         if segments.len() > limits.max_pointer_segments() {
             return Err(LimitError::PointerSegmentsExceeded {
                 count: segments.len(),
@@ -293,15 +353,14 @@ impl JsonPointer {
             }
             .into());
         }
-        if segments.len() > limits.max_depth() {
+        if segments.len() > limits.effective_max_depth() {
             return Err(LimitError::DepthExceeded {
-                limit: limits.max_depth(),
+                limit: limits.effective_max_depth(),
             }
             .into());
         }
-
         if segments.is_empty() {
-            return Ok(holder.clone());
+            return Err(JsonPointerError::CannotRemoveRoot);
         }
 
         let mut current = holder;
@@ -311,55 +370,369 @@ impl JsonPointer {
             let key = seg.as_ref();
             match current {
                 Value::Object(map) => {
-                    current = map
-                        .get_mut(key)
-                        .ok_or_else(|| JsonPointerError::KeyNotFound { key: key.to_owned() })?;
+                    current = map.get_mut(key).ok_or_else(|| JsonPointerError::KeyNotFound {
+                        key: bound_token(key),
+                    })?;
                 }
                 Value::Array(arr) => {
-                    let idx = parse_canonical_array_index(key)
-                        .ok_or_else(|| JsonPointerError::KeyNotFound { key: key.to_owned() })?;
-                    current = arr
-                        .get_mut(idx)
-                        .ok_or_else(|| JsonPointerError::KeyNotFound { key: key.to_owned() })?;
+                    let idx =
+                        parse_canonical_array_index(key).ok_or_else(|| JsonPointerError::KeyNotFound {
+                            key: bound_token(key),
+                        })?;
+                    current = arr.get_mut(idx).ok_or_else(|| JsonPointerError::KeyNotFound {
+                        key: bound_token(key),
+                    })?;
                 }
                 _ => {
-                    return Err(JsonPointerError::KeyNotFound { key: key.to_owned() });
+                    return Err(JsonPointerError::KeyNotFound {
+                        key: bound_token(key),
+                    });
                 }
             }
         }
 
         let leaf_key = segments[last_idx].as_ref();
         match current {
-            Value::Object(map) => map
-                .shift_remove(leaf_key)
-                .ok_or_else(|| JsonPointerError::KeyNotFound {
-                    key: leaf_key.to_owned(),
-                }),
+            Value::Object(map) => {
+                let had_multiple = map.len() > 1;
+                let shift_steps = map.len();
+                let removed = map
+                    .shift_remove(leaf_key)
+                    .ok_or_else(|| JsonPointerError::KeyNotFound {
+                        key: bound_token(leaf_key),
+                    })?;
+                let overhead = escaped_json_str_len(leaf_key)
+                    .saturating_add(1)
+                    .saturating_add(usize::from(had_multiple));
+                Ok((
+                    removed,
+                    RemoveCost {
+                        overhead_bytes: overhead,
+                        shift_steps,
+                    },
+                ))
+            }
             Value::Array(arr) => {
                 let idx =
                     parse_canonical_array_index(leaf_key).ok_or_else(|| JsonPointerError::KeyNotFound {
-                        key: leaf_key.to_owned(),
+                        key: bound_token(leaf_key),
                     })?;
                 if idx >= arr.len() {
                     return Err(JsonPointerError::KeyNotFound {
-                        key: leaf_key.to_owned(),
+                        key: bound_token(leaf_key),
                     });
                 }
-                Ok(arr.remove(idx))
+                let had_multiple = arr.len() > 1;
+                let shift_steps = arr.len().saturating_sub(idx);
+                let removed = arr.remove(idx);
+                Ok((
+                    removed,
+                    RemoveCost {
+                        overhead_bytes: usize::from(had_multiple),
+                        shift_steps,
+                    },
+                ))
             }
             _ => Err(JsonPointerError::KeyNotFound {
-                key: leaf_key.to_owned(),
+                key: bound_token(leaf_key),
             }),
         }
     }
 }
 
-/// Unescapes `~1` -> `/` then `~0` -> `~` per RFC 6901 §4.
-fn unescape_segment(segment: &str) -> String {
-    segment.replace("~1", "/").replace("~0", "~")
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RemoveCost {
+    pub(crate) overhead_bytes: usize,
+    pub(crate) shift_steps: usize,
 }
 
-fn add_recursive<S: AsRef<str>>(
+struct AddPreflight {
+    skip_write: bool,
+    replaced_metrics: Option<ValueMetrics>,
+    created_nodes: usize,
+    created_bytes: usize,
+    extra_bytes: usize,
+}
+
+/// Validates target reachability, flag rules, and exact byte/node deltas BEFORE mutating `holder`.
+fn preflight_add<S: AsRef<str>>(
+    holder: &Value,
+    segments: &[S],
+    flags: PointerFlags,
+    limits: &Limits,
+) -> Result<AddPreflight, JsonPointerError> {
+    let recursive = flags.contains(PointerFlags::RECURSIVE_KEY_CREATION);
+    let strict = flags.contains(PointerFlags::STRICT_MODE);
+    let skip_if_isset = flags.contains(PointerFlags::SKIP_IF_ISSET);
+
+    if segments.is_empty() {
+        if skip_if_isset && !holder.is_null() {
+            return Ok(AddPreflight {
+                skip_write: true,
+                replaced_metrics: None,
+                created_nodes: 0,
+                created_bytes: 0,
+                extra_bytes: 0,
+            });
+        }
+        let replaced = measure_value(holder, limits)?;
+        return Ok(AddPreflight {
+            skip_write: false,
+            replaced_metrics: Some(replaced),
+            created_nodes: 0,
+            created_bytes: 0,
+            extra_bytes: 0,
+        });
+    }
+
+    let mut current: Option<&Value> = Some(holder);
+    let mut created_nodes: usize = 0;
+    let mut created_bytes: usize = 0;
+    let mut extra_bytes: usize = 0;
+    let last_idx = segments.len() - 1;
+
+    for (depth, seg) in segments.iter().enumerate() {
+        let key = seg.as_ref();
+        let is_last = depth == last_idx;
+
+        match current {
+            Some(Value::Object(map)) => {
+                if is_last {
+                    if let Some(existing) = map.get(key) {
+                        if skip_if_isset && !existing.is_null() {
+                            return Ok(AddPreflight {
+                                skip_write: true,
+                                replaced_metrics: None,
+                                created_nodes: 0,
+                                created_bytes: 0,
+                                extra_bytes: 0,
+                            });
+                        }
+                        let replaced = measure_value(existing, limits)?;
+                        return Ok(AddPreflight {
+                            skip_write: false,
+                            replaced_metrics: Some(replaced),
+                            created_nodes,
+                            created_bytes,
+                            extra_bytes,
+                        });
+                    }
+                    // New object key: `,` (if non-empty) + `"key":`
+                    let key_overhead = usize::from(!map.is_empty())
+                        .saturating_add(escaped_json_str_len(key))
+                        .saturating_add(1);
+                    extra_bytes = extra_bytes.saturating_add(key_overhead);
+                    return Ok(AddPreflight {
+                        skip_write: false,
+                        replaced_metrics: None,
+                        created_nodes,
+                        created_bytes,
+                        extra_bytes,
+                    });
+                }
+
+                match map.get(key) {
+                    Some(Value::Null) if !recursive => {
+                        return Err(JsonPointerError::NonExistentPathItem {
+                            key: bound_token(key),
+                        });
+                    }
+                    Some(next) => {
+                        current = Some(next);
+                    }
+                    None if recursive => {
+                        let key_overhead = usize::from(!map.is_empty())
+                            .saturating_add(escaped_json_str_len(key))
+                            .saturating_add(1);
+                        extra_bytes = extra_bytes.saturating_add(key_overhead);
+                        // Missing ancestor container will be created on the next step.
+                        created_nodes = created_nodes.saturating_add(1);
+                        created_bytes = created_bytes.saturating_add(2);
+                        current = None;
+                    }
+                    None => {
+                        return Err(JsonPointerError::NonExistentPathItem {
+                            key: bound_token(key),
+                        });
+                    }
+                }
+            }
+            Some(Value::Null) | None => {
+                if !recursive {
+                    return Err(JsonPointerError::NonExistentPathItem {
+                        key: bound_token(key),
+                    });
+                }
+                let is_existing_null = current.is_some();
+                if key == "0" {
+                    if is_existing_null {
+                        // Replacing existing `null` (4 bytes) with `[...]` (2 bytes)
+                        created_bytes = created_bytes.saturating_add(2);
+                    }
+                    if is_last {
+                        return Ok(AddPreflight {
+                            skip_write: false,
+                            replaced_metrics: None,
+                            created_nodes,
+                            created_bytes,
+                            extra_bytes,
+                        });
+                    }
+                    created_nodes = created_nodes.saturating_add(1);
+                    created_bytes = created_bytes.saturating_add(2);
+                    current = None;
+                } else {
+                    if is_existing_null {
+                        created_bytes = created_bytes.saturating_add(2);
+                    }
+                    extra_bytes = extra_bytes
+                        .saturating_add(escaped_json_str_len(key))
+                        .saturating_add(1);
+                    if is_last {
+                        return Ok(AddPreflight {
+                            skip_write: false,
+                            replaced_metrics: None,
+                            created_nodes,
+                            created_bytes,
+                            extra_bytes,
+                        });
+                    }
+                    created_nodes = created_nodes.saturating_add(1);
+                    created_bytes = created_bytes.saturating_add(2);
+                    current = None;
+                }
+            }
+            Some(Value::Array(arr)) => {
+                // Only coerce empty array `[]` to `{}` when NOT strict and `key` is a genuine
+                // non-numeric member name (never signed, leading-zero, or overflowing integers).
+                if arr.is_empty() && !strict && key != "-" && !looks_like_numeric_index(key) {
+                    extra_bytes = extra_bytes
+                        .saturating_add(escaped_json_str_len(key))
+                        .saturating_add(1);
+                    if is_last {
+                        return Ok(AddPreflight {
+                            skip_write: false,
+                            replaced_metrics: None,
+                            created_nodes,
+                            created_bytes,
+                            extra_bytes,
+                        });
+                    }
+                    if !recursive {
+                        return Err(JsonPointerError::NonExistentPathItem {
+                            key: bound_token(key),
+                        });
+                    }
+                    created_nodes = created_nodes.saturating_add(1);
+                    created_bytes = created_bytes.saturating_add(2);
+                    current = None;
+                    continue;
+                }
+
+                if key == "-" {
+                    if !is_last {
+                        return Err(JsonPointerError::NonTerminalAppend);
+                    }
+                    extra_bytes = extra_bytes.saturating_add(usize::from(!arr.is_empty()));
+                    return Ok(AddPreflight {
+                        skip_write: false,
+                        replaced_metrics: None,
+                        created_nodes,
+                        created_bytes,
+                        extra_bytes,
+                    });
+                }
+
+                let idx = parse_array_index_checked(key)?;
+
+                if idx > arr.len() {
+                    if recursive {
+                        // Sparse array-to-object conversion adds `"i":` for each existing element + new key.
+                        for i in 0..arr.len() {
+                            extra_bytes = extra_bytes.saturating_add(i.to_string().len()).saturating_add(3);
+                        }
+                        extra_bytes = extra_bytes
+                            .saturating_add(usize::from(!arr.is_empty()))
+                            .saturating_add(escaped_json_str_len(key))
+                            .saturating_add(1);
+                        if is_last {
+                            return Ok(AddPreflight {
+                                skip_write: false,
+                                replaced_metrics: None,
+                                created_nodes,
+                                created_bytes,
+                                extra_bytes,
+                            });
+                        }
+                        created_nodes = created_nodes.saturating_add(1);
+                        created_bytes = created_bytes.saturating_add(2);
+                        current = None;
+                        continue;
+                    }
+                    return Err(JsonPointerError::IndexOutOfBounds {
+                        index: idx,
+                        len: arr.len(),
+                    });
+                }
+
+                if is_last {
+                    if idx < arr.len() && skip_if_isset && !arr[idx].is_null() {
+                        return Ok(AddPreflight {
+                            skip_write: true,
+                            replaced_metrics: None,
+                            created_nodes: 0,
+                            created_bytes: 0,
+                            extra_bytes: 0,
+                        });
+                    }
+                    extra_bytes = extra_bytes.saturating_add(usize::from(!arr.is_empty()));
+                    return Ok(AddPreflight {
+                        skip_write: false,
+                        replaced_metrics: None,
+                        created_nodes,
+                        created_bytes,
+                        extra_bytes,
+                    });
+                }
+
+                if idx == arr.len() {
+                    if recursive {
+                        extra_bytes = extra_bytes.saturating_add(usize::from(!arr.is_empty()));
+                        created_nodes = created_nodes.saturating_add(1);
+                        created_bytes = created_bytes.saturating_add(2);
+                        current = None;
+                        continue;
+                    }
+                    return Err(JsonPointerError::NonExistentPathItem {
+                        key: bound_token(key),
+                    });
+                }
+
+                current = Some(&arr[idx]);
+            }
+            Some(_) => {
+                if is_last {
+                    return Err(JsonPointerError::InvalidArrayIndex {
+                        key: bound_token(key),
+                    });
+                }
+                return Err(JsonPointerError::NonExistentPathItem {
+                    key: bound_token(key),
+                });
+            }
+        }
+    }
+
+    Ok(AddPreflight {
+        skip_write: false,
+        replaced_metrics: None,
+        created_nodes,
+        created_bytes,
+        extra_bytes,
+    })
+}
+
+fn add_mut_checked<S: AsRef<str>>(
     current: &mut Value,
     segments: &[S],
     value: Value,
@@ -371,9 +744,11 @@ fn add_recursive<S: AsRef<str>>(
 
     let Some((first, rest)) = segments.split_first() else {
         if skip_if_isset && !current.is_null() {
+            drop_value_iteratively(value);
             return Ok(());
         }
-        *current = value;
+        let old = std::mem::replace(current, value);
+        drop_value_iteratively(old);
         return Ok(());
     };
 
@@ -387,9 +762,12 @@ fn add_recursive<S: AsRef<str>>(
                     && let Some(existing) = map.get(key)
                     && !existing.is_null()
                 {
+                    drop_value_iteratively(value);
                     return Ok(());
                 }
-                map.insert(key.to_owned(), value);
+                if let Some(old) = map.insert(key.to_owned(), value) {
+                    drop_value_iteratively(old);
+                }
                 return Ok(());
             }
 
@@ -397,21 +775,21 @@ fn add_recursive<S: AsRef<str>>(
                 if recursive {
                     map.insert(key.to_owned(), Value::Null);
                 } else {
-                    return Err(JsonPointerError::NonExistentPathItem { key: key.to_owned() });
+                    drop_value_iteratively(value);
+                    return Err(JsonPointerError::NonExistentPathItem {
+                        key: bound_token(key),
+                    });
                 }
-            } else if !recursive && let Some(Value::Null) = map.get(key) {
-                return Err(JsonPointerError::NonExistentPathItem { key: key.to_owned() });
             }
 
             let next = map
                 .get_mut(key)
-                .ok_or_else(|| JsonPointerError::NonExistentPathItem { key: key.to_owned() })?;
-            add_recursive(next, rest, value, flags)
+                .ok_or_else(|| JsonPointerError::NonExistentPathItem {
+                    key: bound_token(key),
+                })?;
+            add_mut_checked(next, rest, value, flags)
         }
         Value::Null => {
-            if !recursive {
-                return Err(JsonPointerError::NonExistentPathItem { key: key.to_owned() });
-            }
             if key == "0" {
                 let mut arr = Vec::with_capacity(1);
                 if is_last {
@@ -422,7 +800,7 @@ fn add_recursive<S: AsRef<str>>(
                 arr.push(Value::Null);
                 *current = Value::Array(arr);
                 if let Value::Array(a) = current {
-                    add_recursive(&mut a[0], rest, value, flags)?;
+                    add_mut_checked(&mut a[0], rest, value, flags)?;
                 }
                 Ok(())
             } else {
@@ -437,76 +815,60 @@ fn add_recursive<S: AsRef<str>>(
                 if let Value::Object(m) = current
                     && let Some(next) = m.get_mut(key)
                 {
-                    add_recursive(next, rest, value, flags)?;
+                    add_mut_checked(next, rest, value, flags)?;
                 }
                 Ok(())
             }
         }
         Value::Array(arr) => {
-            // PHP empty-array coercion when not in STRICT_MODE.
-            if arr.is_empty() && !strict && key != "-" && parse_array_index_checked(key).is_err() {
+            if arr.is_empty() && !strict && key != "-" && !looks_like_numeric_index(key) {
+                let mut map = Map::new();
                 if is_last {
-                    let mut map = Map::new();
                     map.insert(key.to_owned(), value);
                     *current = Value::Object(map);
                     return Ok(());
                 }
-                if !recursive {
-                    return Err(JsonPointerError::NonExistentPathItem { key: key.to_owned() });
-                }
-                let mut map = Map::new();
                 map.insert(key.to_owned(), Value::Null);
                 *current = Value::Object(map);
                 if let Value::Object(m) = current
                     && let Some(next) = m.get_mut(key)
                 {
-                    add_recursive(next, rest, value, flags)?;
+                    add_mut_checked(next, rest, value, flags)?;
                 }
                 return Ok(());
             }
 
             if key == "-" {
-                if is_last {
-                    arr.push(value);
-                    return Ok(());
-                }
-                arr.push(Value::Null);
-                let idx = arr.len() - 1;
-                return add_recursive(&mut arr[idx], rest, value, flags);
+                arr.push(value);
+                return Ok(());
             }
 
             let idx = parse_array_index_checked(key)?;
 
-            if idx > arr.len() {
-                if recursive {
-                    // Mirror PHP sparse array encoding as a JSON object without allocating gaps.
-                    let mut map = Map::with_capacity(arr.len().saturating_add(1));
-                    for (i, elem) in arr.drain(..).enumerate() {
-                        map.insert(i.to_string(), elem);
-                    }
-                    if is_last {
-                        map.insert(key.to_owned(), value);
-                        *current = Value::Object(map);
-                        return Ok(());
-                    }
-                    map.insert(key.to_owned(), Value::Null);
+            if idx > arr.len() && recursive {
+                let mut map = Map::with_capacity(arr.len().saturating_add(1));
+                for (i, elem) in arr.drain(..).enumerate() {
+                    map.insert(i.to_string(), elem);
+                }
+                if is_last {
+                    map.insert(key.to_owned(), value);
                     *current = Value::Object(map);
-                    if let Value::Object(m) = current
-                        && let Some(next) = m.get_mut(key)
-                    {
-                        add_recursive(next, rest, value, flags)?;
-                    }
                     return Ok(());
                 }
-                return Err(JsonPointerError::IndexOutOfBounds {
-                    index: idx,
-                    len: arr.len(),
-                });
+                map.insert(key.to_owned(), Value::Null);
+                *current = Value::Object(map);
+                if let Value::Object(m) = current
+                    && let Some(next) = m.get_mut(key)
+                {
+                    add_mut_checked(next, rest, value, flags)?;
+                }
+                return Ok(());
             }
 
             if is_last {
                 if idx < arr.len() {
                     if skip_if_isset && !arr[idx].is_null() {
+                        drop_value_iteratively(value);
                         return Ok(());
                     }
                     arr.insert(idx, value);
@@ -516,24 +878,127 @@ fn add_recursive<S: AsRef<str>>(
                 return Ok(());
             }
 
-            if idx == arr.len() {
-                if recursive {
-                    arr.push(Value::Null);
-                } else {
-                    return Err(JsonPointerError::NonExistentPathItem { key: key.to_owned() });
-                }
+            if idx == arr.len() && recursive {
+                arr.push(Value::Null);
             }
 
-            add_recursive(&mut arr[idx], rest, value, flags)
+            add_mut_checked(&mut arr[idx], rest, value, flags)
         }
         _ => {
-            if is_last {
-                Err(JsonPointerError::InvalidArrayIndex { key: key.to_owned() })
-            } else {
-                Err(JsonPointerError::NonExistentPathItem { key: key.to_owned() })
-            }
+            drop_value_iteratively(value);
+            Err(JsonPointerError::InvalidArrayIndex {
+                key: bound_token(key),
+            })
         }
     }
+}
+
+fn split_path_inner(
+    path: &str,
+    allow_uri_fragment: bool,
+    limits: &Limits,
+) -> Result<Vec<String>, JsonPointerError> {
+    if path.len() > limits.max_document_bytes() {
+        return Err(LimitError::DocumentBytesExceeded {
+            size: path.len(),
+            limit: limits.max_document_bytes(),
+        }
+        .into());
+    }
+
+    if path.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let decoded_storage: String;
+    let body: &str = if let Some(rest) = path.strip_prefix('#') {
+        if !allow_uri_fragment {
+            return Err(JsonPointerError::InvalidPrefix {
+                path: bound_token(path),
+            });
+        }
+        // RFC 6901 §6: percent-decode the fragment once before splitting on `/`,
+        // preserving literal `+` and validating `%XX` hex digits and UTF-8.
+        decoded_storage = rfc3986_percent_decode(rest)?;
+        if decoded_storage.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(after_slash) = decoded_storage.strip_prefix('/') else {
+            return Err(JsonPointerError::InvalidPrefix {
+                path: bound_token(path),
+            });
+        };
+        after_slash
+    } else if let Some(after_slash) = path.strip_prefix('/') {
+        after_slash
+    } else {
+        return Err(JsonPointerError::InvalidPrefix {
+            path: bound_token(path),
+        });
+    };
+
+    let mut segments = Vec::new();
+    for raw in body.split('/') {
+        let next_count = segments.len().saturating_add(1);
+        if next_count > limits.max_pointer_segments() {
+            return Err(LimitError::PointerSegmentsExceeded {
+                count: next_count,
+                limit: limits.max_pointer_segments(),
+            }
+            .into());
+        }
+        segments.push(unescape_segment_strict(raw)?);
+    }
+
+    Ok(segments)
+}
+
+fn escape_rfc6901_chars(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for ch in key.chars() {
+        match ch {
+            '~' => out.push_str("~0"),
+            '/' => out.push_str("~1"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Strictly unescapes `~1` -> `/` and `~0` -> `~` per RFC 6901 §3–4, rejecting any `~` not
+/// followed by `0` or `1`.
+fn unescape_segment_strict(segment: &str) -> Result<String, JsonPointerError> {
+    if !segment.contains('~') {
+        return Ok(segment.to_owned());
+    }
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'~' {
+            if i + 1 >= bytes.len() {
+                return Err(JsonPointerError::InvalidEscape {
+                    segment: bound_token(segment),
+                });
+            }
+            match bytes[i + 1] {
+                b'0' => out.push(b'~'),
+                b'1' => out.push(b'/'),
+                _ => {
+                    return Err(JsonPointerError::InvalidEscape {
+                        segment: bound_token(segment),
+                    });
+                }
+            }
+            i += 2;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| JsonPointerError::InvalidUtf8 {
+        segment: bound_token(segment),
+    })
 }
 
 /// Parses an RFC 6901 canonical array index (`"0"` or `[1-9][0-9]*`).
@@ -551,17 +1016,106 @@ pub(crate) fn parse_canonical_array_index(seg: &str) -> Option<usize> {
     seg.parse::<usize>().ok()
 }
 
-/// Parses an array index, distinguishing negative integers from other invalid segments to match
-/// `swaggest/json-diff`'s error messages.
-fn parse_array_index_checked(seg: &str) -> Result<usize, JsonPointerError> {
+/// Returns `true` if `seg` looks like an array index attempt (digits, leading zeros, signed
+/// integers, or scientific notation like `1e0`) so empty-array coercion never hides invalid
+/// numeric array indices.
+fn looks_like_numeric_index(seg: &str) -> bool {
+    let bytes = seg.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let rest = if matches!(bytes[0], b'+' | b'-') {
+        &bytes[1..]
+    } else {
+        bytes
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    if rest.iter().all(u8::is_ascii_digit) {
+        return true;
+    }
+    // Reject `1e0` / `1E0` numeric forms on empty arrays as well.
+    if let Some(pos) = rest.iter().position(|&b| b == b'e' || b == b'E') {
+        let mantissa = &rest[..pos];
+        let exp = &rest[pos + 1..];
+        let exp_digits = if exp.first().is_some_and(|&b| b == b'+' || b == b'-') {
+            &exp[1..]
+        } else {
+            exp
+        };
+        return !mantissa.is_empty()
+            && mantissa.iter().all(u8::is_ascii_digit)
+            && !exp_digits.is_empty()
+            && exp_digits.iter().all(u8::is_ascii_digit);
+    }
+    false
+}
+
+/// Parses an array index, distinguishing negative integers from other invalid segments.
+pub(crate) fn parse_array_index_checked(seg: &str) -> Result<usize, JsonPointerError> {
     if let Some(rest) = seg.strip_prefix('-')
         && !rest.is_empty()
         && rest.bytes().all(|b| b.is_ascii_digit())
     {
-        return Err(JsonPointerError::NegativeIndex { key: seg.to_owned() });
+        return Err(JsonPointerError::NegativeIndex {
+            key: bound_token(seg),
+        });
     }
-    parse_canonical_array_index(seg)
-        .ok_or_else(|| JsonPointerError::InvalidArrayIndex { key: seg.to_owned() })
+    parse_canonical_array_index(seg).ok_or_else(|| JsonPointerError::InvalidArrayIndex {
+        key: bound_token(seg),
+    })
+}
+
+/// RFC 3986 / RFC 6901 §6 percent-encoding for URI fragment identifier representation.
+/// Leaves RFC 3986 unreserved characters (`A-Za-z0-9-._~`) literal and encodes everything else
+/// (including space as `%20`, `%` as `%25`, `{` as `%7B`, etc.) in uppercase `%XX`.
+fn rfc3986_fragment_encode(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(char::from(b));
+            }
+            _ => {
+                out.push('%');
+                out.push(char::from(HEX[usize::from(b >> 4)]));
+                out.push(char::from(HEX[usize::from(b & 0x0F)]));
+            }
+        }
+    }
+    out
+}
+
+/// Strictly percent-decodes an RFC 3986 URI fragment (`%XX` -> byte), preserving literal `+`
+/// and rejecting malformed `%` escapes or invalid UTF-8.
+fn rfc3986_percent_decode(input: &str) -> Result<String, JsonPointerError> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err(JsonPointerError::InvalidPercentEncoding {
+                    segment: bound_token(input),
+                });
+            }
+            let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) else {
+                return Err(JsonPointerError::InvalidPercentEncoding {
+                    segment: bound_token(input),
+                });
+            };
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| JsonPointerError::InvalidUtf8 {
+        segment: bound_token(input),
+    })
 }
 
 /// Mirrors PHP's `urlencode`: unreserved `A-Za-z0-9-_.` stay literal, `' '` becomes `'+'`,
@@ -583,35 +1137,6 @@ fn php_urlencode(input: &str) -> String {
         }
     }
     out
-}
-
-/// Mirrors PHP's `urldecode`: `'+'` becomes `' '`, `%XX` hex pairs decode to raw bytes.
-fn php_urldecode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                    out.push((hi << 4) | lo);
-                    i += 3;
-                } else {
-                    out.push(b'%');
-                    i += 1;
-                }
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 const fn hex_val(b: u8) -> Option<u8> {

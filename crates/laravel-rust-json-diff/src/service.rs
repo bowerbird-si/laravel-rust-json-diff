@@ -1,6 +1,6 @@
 //! Laravel singleton service wrapping `laravel-rust-json-diff-core` with configured limits.
 
-use crate::config::JsonDiffConfig;
+use crate::config::{ConfigError, JsonDiffConfig};
 use laravel_rust_json_diff_core::{
     DiffOptions, Error, JsonDiff, JsonHash, JsonMergePatch, JsonPatch, JsonPointer, JsonValueReplace, Limits,
 };
@@ -32,6 +32,13 @@ impl JsonDiffService {
         Self {
             config: Arc::new(config),
         }
+    }
+
+    /// Validates `config` and creates a new service, returning [`ConfigError`] if any resource
+    /// limit is zero.
+    pub fn try_new(config: JsonDiffConfig) -> Result<Self, ConfigError> {
+        config.validate()?;
+        Ok(Self::new(config))
     }
 
     /// Returns the active [`JsonDiffConfig`].

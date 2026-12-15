@@ -8,7 +8,7 @@
     "published": "2013-04",
     "url": "https://www.rfc-editor.org/rfc/rfc6902",
     "sections": ["4.1", "Appendix A (A.1-A.12, A.14-A.16)"],
-    "notes": "Appendix A.13 tests duplicate 'op' object keys in raw JSON text, which is a JSON parser syntax constraint rather than a decoded patch operation."
+    "notes": "Appendix A.13 rejects an operation object with duplicate 'op' members at the JSON Patch level; standard JSON decoders (PHP json_decode and serde_json) apply last-key-wins semantics before patch import sees the decoded object."
   },
   "cases": [
     {

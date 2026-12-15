@@ -76,7 +76,8 @@ fn configuration_bounded_patch_example() -> Result<(), Error> {
         .with_max_document_bytes(256 * 1024)
         .with_max_nodes(5_000)
         .with_max_patch_ops(100)
-        .with_max_pointer_segments(32);
+        .with_max_pointer_segments(32)
+        .with_max_work_steps(200_000);
 
     let raw_patch = r#"[{"op":"replace","path":"/status","value":"published"},{"op":"add","path":"/tags/-","value":"v2"}]"#;
     let patch = JsonPatch::from_json_str_with_limits(raw_patch, &limits)?;

@@ -7,75 +7,106 @@ user documents).
 
 ## Assets and security goals
 
-1. **Availability (CPU, stack, and heap):** untrusted documents, pointers, or patches must not
-   trigger stack overflows, unbounded memory growth, or quadratic/exponential CPU exhaustion.
+1. **Availability (CPU, stack, and heap):** untrusted documents, pointers, regex filters, or patches
+   must not trigger stack overflows, unbounded memory growth, or quadratic/exponential CPU
+   exhaustion.
 2. **State integrity:** a failed RFC 6902 patch in default (`stop_on_error = true`) mode must not
-   leave the caller's document partially mutated.
-3. **Fail-closed parsing and indexing:** malformed JSON Pointers, invalid array indices (leading
-   zeros, negative indices, out-of-bounds indices, integer overflow), unknown patch operations, or
+   leave the caller's document partially mutated. In `apply_continue_on_error` mode, every individual
+   operation is transactional so a rejected operation never leaves a partial or over-limit mutation
+   behind.
+3. **Confidentiality in diagnostics:** failed patch operations (including `test` mismatches and
+   malformed operations) must not embed raw attacker-controlled or sensitive document subtrees in
+   error structs or `Debug`/`Display` logs.
+4. **Fail-closed parsing and indexing:** malformed JSON Pointers (invalid `~` escapes, invalid `%XX`
+   sequences, invalid UTF-8, unexpected URI fragments in RFC 6902 patches), invalid array indices
+   (leading zeros, signs, out-of-bounds indices, integer overflow), unknown patch operations, or
    missing/wrongly typed operation fields must fail with typed errors rather than panicking or
    silently corrupting data.
-4. **No unsafe memory access:** all library crates forbid `unsafe` code (`#![forbid(unsafe_code)]`)
+5. **No unsafe memory access:** all library crates forbid `unsafe` code (`#![forbid(unsafe_code)]`)
    and deny `unwrap`/`expect`.
 
 ## Trust boundaries
 
 | Boundary | Input | Threats |
 | --- | --- | --- |
-| JSON text parsing | Untrusted JSON strings/bytes | Deep nesting stack overflow, oversized payloads |
-| `JsonDiff` | Untrusted `original` and `new` JSON values, `skip_paths` | Deep recursion, huge documents, array rearrangement work explosion |
-| `JsonPatch` | Untrusted patch arrays (RFC 6902) | Huge op counts, exponential `copy` amplification ("patch bombs"), deep pointers, partial mutation on error, integer overflow on array indices |
-| `JsonMergePatch` | Untrusted merge patches (RFC 7396) | Deep recursion, oversized resulting documents |
-| `JsonPointer` | Untrusted RFC 6901 pointer strings and path segments | Very deep pointers, huge percent-encoded strings, invalid array indices (`01`, `-1`, `usize::MAX`) |
-| `JsonHash` | Untrusted JSON values | Deep recursion, large intermediate byte buffers |
-| `JsonValueReplace` | Untrusted JSON values and path filter regex | Deep recursion, ReDoS from untrusted regex, replacement amplification |
+| JSON text parsing | Untrusted JSON strings/bytes | Deep nesting stack overflow, oversized payloads, wide-container node floods before validation |
+| `JsonDiff` | Untrusted `original` and `new` JSON values, `skip_paths` | Deep recursion, retained path/op memory amplification, array rearrangement quadratic work, object↔array patch corruption |
+| `JsonPatch` | Untrusted patch arrays (RFC 6902) | Huge op counts, exponential `copy` amplification ("patch bombs"), quadratic rescans/clones, mismatched `test` preconditions (`{}` vs `[]`, `1` vs `1.0`), partial mutation on error, sensitive value leaks in diagnostics |
+| `JsonMergePatch` | Untrusted merge patches (RFC 7396) | Deep recursion, oversized resulting documents, quadratic ordered-map deletion, unrepresentable null-member additions |
+| `JsonPointer` | Untrusted RFC 6901 pointer strings and path segments | Very deep pointers, malformed `~` or `%XX` escapes, invalid UTF-8, invalid array indices (`01`, `-1`, `+1`, `usize::MAX`), over-budget direct `add`, recursive drop on rejected deep trees |
+| `JsonHash` | Untrusted JSON values and initial `path` prefix | Deep recursion, huge initial path prefixes, cumulative intermediate buffer explosion |
+| `JsonValueReplace` | Untrusted JSON values and path filter regex | Deep recursion, oversized regex pattern text, ReDoS, pre-clone replacement amplification, unbounded `affected_paths` retention |
 
 ## Enforced resource limits (`Limits`)
 
-Every public entry point accepts or uses a bounded `Limits` configuration with safe defaults:
+Every public entry point accepts or uses a bounded `Limits` configuration with safe defaults.
+Regardless of caller configuration, recursion depth is clamped by an implementation-safe ceiling
+(`HARD_MAX_DEPTH = 256`), and rejected owned `Value` trees are disposed iteratively via
+`drop_value_iteratively` so pre-parsed untrusted trees cannot overflow the stack on drop.
 
 | Limit | Default | Purpose |
 | --- | --- | --- |
-| `max_depth` | `64` | Maximum nesting depth for JSON values, pointer traversal, diff recursion, merge patch recursion, and hashing. Prevents stack overflow. |
-| `max_document_bytes` | `4 * 1024 * 1024` (4 MiB) | Maximum input JSON byte length (when parsing from `&str`/`&[u8]`) and estimated serialized byte budget for values produced by `JsonPatch::apply`, `JsonMergePatch::apply`, `JsonPointer::add`, and `JsonValueReplace::process`. Prevents memory exhaustion and `copy`-bomb amplification. |
-| `max_nodes` | `100_000` | Maximum total JSON nodes (scalars, array elements, object entries) in an input or output document. Checked on inputs and re-checked incrementally on every patch operation (`add`, `copy`, `replace`) and merge/replace step so exponential `copy` amplification fails before allocating unbounded memory. |
-| `max_patch_ops` | `10_000` | Maximum number of operations accepted by `JsonPatch::import` and executed by `JsonPatch::apply`. |
+| `max_depth` | `64` (hard ceiling `256`) | Maximum nesting depth for JSON values, pointer traversal, diff recursion, merge patch recursion, hashing, and value replacement. Enforced during streaming JSON deserialization and iteratively before traversing pre-parsed values. |
+| `max_document_bytes` | `4 * 1024 * 1024` (4 MiB) | Maximum raw JSON input byte length and compact-escaped serialized byte budget for values produced by `JsonPatch::apply`, `JsonMergePatch::apply`, `JsonPointer::add`, `JsonValueReplace::process`, `JsonDiff` retained paths/ops, `JsonHash` buffers, and continue-on-error diagnostic collections. |
+| `max_nodes` | `100_000` | Maximum total JSON nodes (scalars, array elements, object entries) in an input or output document. Checked during streaming JSON deserialization and incrementally before every `add`, `copy`, `replace`, merge, or value-replacement clone. |
+| `max_patch_ops` | `10_000` | Maximum number of operations accepted by `JsonPatch::import`, executed by `JsonPatch::apply`, or generated by `JsonDiff`. |
 | `max_pointer_segments` | `64` | Maximum number of segments in a JSON Pointer (`JsonPointer::split_path`, `add`, `get`, `remove`). |
-| `max_regex_size` | `64 * 1024` (64 KiB) | Compiled size limit for the optional `JsonValueReplace` path filter regex (using the linear-time `regex` crate, which does not backtrack). |
+| `max_regex_size` | `64 * 1024` (64 KiB) | Cap on both raw regex pattern byte length (checked before constructing `RegexBuilder`) and compiled automaton size for `JsonValueReplace`. |
+| `max_work_steps` | `1_000_000` | Per-call cumulative work budget charged across diff traversal, array rearrangement, hash computation, patch application (including array shifts), merge patch updates, and value replacement to bound quadratic CPU work. |
 
 ## Specific mitigations
 
-- **Exponential `copy` amplification ("patch bomb"):** before executing a `copy` (or `add`/`replace`
-  whose value is large), the patch engine computes the node count and estimated byte size of the
-  value being inserted and verifies that `current_nodes + added_nodes <= max_nodes` and
-  `current_bytes + added_bytes <= max_document_bytes` and resulting depth `<= max_depth`, before
-  cloning or inserting the subtree.
-- **Atomic `JsonPatch::apply` when `stop_on_error = true`:** operations execute on a working copy
-  (or validated transaction) and only replace the caller's document if every operation succeeds,
-  satisfying RFC 6902 Section 5.
-- **Array index validation (RFC 6901 Section 4):** array indices accept only `"0"` or
-  `[1-9][0-9]*` fitting in `usize` and within bounds (`<= len` for `add`, `< len` for `get`/`remove`).
-  Leading zeros (`"00"`, `"01"`), signs (`"+1"`, `"-1"`), scientific notation (`"1e0"`), and
-  overflows are rejected.
-- **`move` into descendant (RFC 6902 Section 4.4):** explicitly rejected before mutation (in addition
-  to failing naturally after removal), preventing ambiguous state.
+- **Streaming deserialization and iterator-frame measurement:** `Limits::parse_json_slice` and
+  `parse_json_str` enforce `max_document_bytes`, `max_depth`, and `max_nodes` during deserialization
+  via a custom `serde::de::DeserializeSeed`, rejecting oversized or overly wide inputs before
+  building the full `serde_json::Value`. Pre-parsed `Value` measurement uses iterator frames and
+  exact compact-JSON escaped string lengths, never enqueuing all children of a wide container before
+  checking node bounds.
+- **Pre-clone budgeting and incremental metrics:** `JsonPatch::apply` maintains incremental
+  `ValueMetrics` and a `WorkBudget` across operations (avoiding per-operation full document rescans
+  and whole-document clones on `move`/`replace`), accounting for destination keys, punctuation,
+  created ancestors, and displaced values before mutating. `JsonValueReplace` checks combined depth,
+  output nodes, output bytes, staged `affected_paths` bytes, and work steps before cloning the
+  replacement subtree, and stages `affected_paths` until the call succeeds.
+- **RFC 6902 `test` accuracy and atomic rollback:** `test` uses a borrowed iterative comparator
+  implementing RFC 6902 Section 4.6 (`{}` != `[]`, exact mathematical equality on numbers such as
+  `1 == 1.0` without `i64 -> f64` precision loss). In default mode (`stop_on_error = true`),
+  `JsonPatch::apply` runs on a working copy and commits only on full success (RFC 6902 Section 5).
+  In continue-on-error mode, each individual operation is transactional and any `LimitError` aborts
+  immediately without leaving the offending write applied.
+- **Redacted, bounded diagnostics:** `Error` variants carry only bounded metadata (`op_index`,
+  `field`, `op`, `path`, `actual_kind`) and never clone or print raw document or operation values.
+  Continue-on-error mode caps total retained error bytes to `max_document_bytes`.
+- **Strict RFC 6901 pointer parsing:** `JsonPatch` accepts only JSON-string pointers (`/...`) by
+  default unless `PatchFlags::ALLOW_URI_FRAGMENT_POINTERS` is explicitly set. `JsonPointer`
+  validates `~0`/`~1` escapes strictly, percent-decodes URI fragments once before splitting,
+  preserves literal `+`, rejects malformed `%XX` escapes and invalid UTF-8, validates canonical
+  array indices (`"0"` or `[1-9][0-9]*`), refuses to coerce empty arrays on numeric-looking invalid
+  indices (`-1`, `01`, `+1`, overflow), rejects non-terminal `-` segments, and returns
+  `JsonPointerError::CannotRemoveRoot` on root removal.
+- **Batched linear merge deletions & representable merge diffs:** `JsonMergePatch::apply` batches
+  object key deletions in a single linear `retain` pass rather than repeated `shift_remove`.
+  `JsonMergePatch::diff` reports `Error::UnrepresentableMergePatch` when adding or setting an object
+  member to `null`, and `JsonDiff` emits whole-value replacements on object↔array transitions and
+  preserves unchanged non-object roots.
 - **Non-cryptographic hash disclaimer:** `JsonHash::xor_hash` uses MD5 + XOR strictly for
   structural equivalence matching in `JsonDiff::REARRANGE_ARRAYS` parity with `swaggest/json-diff`.
   It is NOT a cryptographic hash and must never be used for security, authentication, or integrity
   verification; this is documented prominently in rustdoc and `docs/security.md`.
-- **ReDoS resistance:** `JsonValueReplace` compiles path filters with the `regex` crate (finite
-  automaton, linear-time matching, no backtracking) and enforces `max_regex_size`.
-- **No panics on untrusted input:** all arithmetic uses checked operations; library code denies
-  `unwrap` and `expect`.
+- **Fuzzing:** four committed libFuzzer targets (`patch_untrusted`, `pointer_and_merge`,
+  `diff_untrusted`, `replace_untrusted`) assert atomic rollback, bounded output state, staged
+  replacement paths, and patch/merge round-trip invariants under bounded `Limits`.
 
 ## Out of scope / application responsibilities
 
 - **HTTP body size limits and rate limiting:** the host application must enforce HTTP request body
   size limits and rate limits before passing request bodies to this crate.
-- **Authorization on patched paths:** RFC 6902 / RFC 7396 patches can modify any path in the target
-  document (for example, changing a user's `role` or `is_admin` field). Applications accepting
-  client-supplied patches must validate allowed paths or project the patched result onto an explicit
-  allowlisted DTO before persisting.
+- **Authorization on both read and write paths:** RFC 6902 `add`, `remove`, `replace`, and `move`
+  write or delete target paths, while `copy`, `move`, and `test` also read values from `from`/`path`
+  (allowing a writable destination to exfiltrate a protected source field, or `test` to probe
+  hidden fields). Applications accepting untrusted patches must authorize decoded segments on every
+  source (`from`, `test.path`) and destination (`path`) before applying, or project both input and
+  output documents onto allowlisted DTOs.
 - **Duplicate object keys in raw JSON text:** `serde_json` follows standard last-key-wins semantics
   when deserializing JSON text into a map; applications requiring strict rejection of duplicate keys
   in raw JSON must validate input JSON syntax at the boundary.

@@ -4,9 +4,9 @@ Diagnose common errors from `JsonDiff`, `JsonPatch`, `JsonMergePatch`, `JsonPoin
 
 ## `Error::TestFailed` when applying a patch
 
-- **Symptom:** `JsonPatch::apply` returns `Err(Error::TestFailed { operation, actual })` and the target document did not change.
-- **Cause:** A `test` operation checked that the document at `operation.path()` equals the expected value, and the actual value differed (including numeric type differences such as `1` vs `1.0`, matching PHP `===`).
-- **Fix:** Inspect `actual` to confirm the document version, re-compute the patch against the current document, or pass `DiffOptions::SKIP_TEST_OPS` when generating patches if optimistic concurrency checks are not wanted.
+- **Symptom:** `JsonPatch::apply` returns `Err(Error::TestFailed { op_index, path, actual_kind })` and the target document did not change.
+- **Cause:** A `test` operation checked that the document at `path` equals the expected value per RFC 6902 Section 4.6 (distinct `{}` vs `[]`, exact mathematical equality on numbers such as `1 == 1.0`), and the actual value differed. Raw document values are intentionally omitted from the error to avoid leaking sensitive payloads in logs.
+- **Fix:** Inspect `op_index`, `path`, and `actual_kind` to locate the mismatch, re-compute the patch against the current document, or pass `DiffOptions::SKIP_TEST_OPS` when generating patches if optimistic concurrency checks are not wanted.
 
 ## `Error::Path` with `JsonPointerError::InvalidArrayIndex`
 
@@ -28,9 +28,9 @@ Diagnose common errors from `JsonDiff`, `JsonPatch`, `JsonMergePatch`, `JsonPoin
 
 ## `Error::LimitExceeded` on large or deeply nested payloads
 
-- **Symptom:** Parsing, diffing, or applying a patch fails with `LimitError::DepthExceeded`, `LimitError::NodesExceeded`, `LimitError::DocumentBytesExceeded`, `LimitError::PatchOpsExceeded`, or `LimitError::PointerSegmentsExceeded`.
-- **Cause:** The input or the projected output (such as repeated `copy` operations) exceeded the active `Limits`.
-- **Fix:** For trusted large documents, raise the relevant bound via `Limits::with_max_*` or the `JSON_DIFF_MAX_*` environment variables. Keep conservative limits on untrusted HTTP endpoints.
+- **Symptom:** Parsing, diffing, or applying a patch fails with `LimitError::DepthExceeded`, `LimitError::NodesExceeded`, `LimitError::DocumentBytesExceeded`, `LimitError::PatchOpsExceeded`, `LimitError::PointerSegmentsExceeded`, `LimitError::WorkBudgetExceeded`, or `LimitError::DiagnosticsBudgetExceeded`.
+- **Cause:** The input, the projected output (such as repeated `copy` or replacement operations), or cumulative work steps exceeded the active `Limits`.
+- **Fix:** For trusted large documents, raise the relevant bound via `Limits::with_max_*` or the `JSON_DIFF_MAX_*` environment variables (note that depth is clamped at `HARD_MAX_DEPTH = 256`). Keep conservative limits on untrusted HTTP endpoints.
 
 ## `Error::InvalidRegex` in `JsonValueReplace`
 

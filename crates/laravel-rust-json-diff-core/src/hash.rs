@@ -10,7 +10,7 @@
 
 use crate::diff::DiffOptions;
 use crate::error::{Error, LimitError};
-use crate::limits::Limits;
+use crate::limits::{Limits, WorkBudget};
 use crate::pointer::JsonPointer;
 use serde_json::Value;
 
@@ -47,52 +47,113 @@ impl JsonHash {
         Self { options, limits }
     }
 
+    /// Returns the configured [`DiffOptions`].
+    #[must_use]
+    pub const fn options(&self) -> DiffOptions {
+        self.options
+    }
+
     /// Computes the structural XOR hash bytes of `data` at JSON Pointer prefix `path`.
     ///
     /// Mirrors `JsonHash::xorHash($data, $path = '')`.
     ///
     /// This is a non-cryptographic structural hash for diff/rearrangement parity only.
     pub fn xor_hash(&self, data: &Value, path: &str) -> Result<Vec<u8>, Error> {
-        self.limits.validate_value(data)?;
-        self.xor_hash_inner(data, path, 0)
-    }
-
-    /// Internal recursive implementation (assumes top-level value already validated, still checks
-    /// depth on every step).
-    pub(crate) fn xor_hash_unchecked(&self, data: &Value, path: &str) -> Result<Vec<u8>, Error> {
-        self.xor_hash_inner(data, path, 0)
-    }
-
-    fn xor_hash_inner(&self, data: &Value, path: &str, depth: usize) -> Result<Vec<u8>, Error> {
-        if depth > self.limits.max_depth() {
-            return Err(LimitError::DepthExceeded {
-                limit: self.limits.max_depth(),
+        if path.len() > self.limits.max_document_bytes() {
+            return Err(LimitError::DocumentBytesExceeded {
+                size: path.len(),
+                limit: self.limits.max_document_bytes(),
             }
             .into());
         }
+        self.limits.validate_value(data)?;
+        let mut budget = WorkBudget::new(&self.limits);
+        let mut allocated_bytes: usize = 0;
+        self.xor_hash_inner(data, path, 0, &mut budget, &mut allocated_bytes)
+    }
+
+    /// Internal recursive implementation sharing a caller's [`WorkBudget`] and byte budget.
+    pub(crate) fn xor_hash_with_budget(
+        &self,
+        data: &Value,
+        path: &str,
+        budget: &mut WorkBudget,
+        allocated_bytes: &mut usize,
+    ) -> Result<Vec<u8>, Error> {
+        if path.len() > self.limits.max_document_bytes() {
+            return Err(LimitError::DocumentBytesExceeded {
+                size: path.len(),
+                limit: self.limits.max_document_bytes(),
+            }
+            .into());
+        }
+        self.xor_hash_inner(data, path, 0, budget, allocated_bytes)
+    }
+
+    fn charge_buf(&self, allocated_bytes: &mut usize, add: usize) -> Result<(), Error> {
+        let next = allocated_bytes.saturating_add(add);
+        if next > self.limits.max_document_bytes() {
+            return Err(LimitError::DocumentBytesExceeded {
+                size: next,
+                limit: self.limits.max_document_bytes(),
+            }
+            .into());
+        }
+        *allocated_bytes = next;
+        Ok(())
+    }
+
+    fn xor_hash_inner(
+        &self,
+        data: &Value,
+        path: &str,
+        depth: usize,
+        budget: &mut WorkBudget,
+        allocated_bytes: &mut usize,
+    ) -> Result<Vec<u8>, Error> {
+        let max_depth = self.limits.effective_max_depth();
+        if depth > max_depth {
+            return Err(LimitError::DepthExceeded { limit: max_depth }.into());
+        }
+        budget.charge(1)?;
 
         let mut acc: Vec<u8> = Vec::new();
 
         match data {
             Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-                let mut s = String::with_capacity(path.len().saturating_add(16));
-                s.push_str(path);
+                let mut s = String::new();
                 append_php_scalar_string(data, &mut s);
-                php_xor_assign(&mut acc, s.as_bytes());
+                let total_len = path.len().saturating_add(s.len());
+                self.charge_buf(allocated_bytes, total_len)?;
+                let mut combined = Vec::with_capacity(total_len);
+                combined.extend_from_slice(path.as_bytes());
+                combined.extend_from_slice(s.as_bytes());
+                php_xor_assign(&mut acc, &combined);
                 Ok(acc)
             }
             Value::Array(items) => {
                 let rearrange = self.options.contains(DiffOptions::REARRANGE_ARRAYS);
                 for (idx, item) in items.iter().enumerate() {
-                    let item_path = format!("{path}/{idx}");
-                    let child = self.xor_hash_inner(item, &item_path, depth + 1)?;
+                    let idx_str = idx.to_string();
+                    let item_path_len = path.len().saturating_add(1).saturating_add(idx_str.len());
+                    self.charge_buf(allocated_bytes, item_path_len)?;
+                    let mut item_path = String::with_capacity(item_path_len);
+                    item_path.push_str(path);
+                    item_path.push('/');
+                    item_path.push_str(&idx_str);
+
+                    let child = self.xor_hash_inner(item, &item_path, depth + 1, budget, allocated_bytes)?;
                     if rearrange {
-                        let mut item_hash = Vec::with_capacity(path.len().saturating_add(child.len()));
+                        let combined_len = path.len().saturating_add(child.len());
+                        self.charge_buf(allocated_bytes, combined_len)?;
+                        let mut item_hash = Vec::with_capacity(combined_len);
                         item_hash.extend_from_slice(path.as_bytes());
                         item_hash.extend_from_slice(&child);
                         php_xor_assign(&mut acc, &item_hash);
                     } else {
-                        let mut buf = Vec::with_capacity(item_path.len().saturating_add(child.len()));
+                        let buf_len = item_path.len().saturating_add(child.len());
+                        self.charge_buf(allocated_bytes, buf_len)?;
+                        let mut buf = Vec::with_capacity(buf_len);
                         buf.extend_from_slice(item_path.as_bytes());
                         buf.extend_from_slice(&child);
                         let digest = md5_raw(&buf);
@@ -105,12 +166,19 @@ impl JsonHash {
                 let uri_fragment = self.options.contains(DiffOptions::JSON_URI_FRAGMENT_ID);
                 for (key, value) in map {
                     let escaped = JsonPointer::escape_segment(key, uri_fragment);
-                    let property_path = format!("{path}/{escaped}");
-                    let child = self.xor_hash_inner(value, &property_path, depth + 1)?;
+                    let prop_path_len = path.len().saturating_add(1).saturating_add(escaped.len());
+                    self.charge_buf(allocated_bytes, prop_path_len)?;
+                    let mut property_path = String::with_capacity(prop_path_len);
+                    property_path.push_str(path);
+                    property_path.push('/');
+                    property_path.push_str(&escaped);
+
+                    let child =
+                        self.xor_hash_inner(value, &property_path, depth + 1, budget, allocated_bytes)?;
                     let key_md5 = md5_raw(key.as_bytes());
-                    let mut property_hash = Vec::with_capacity(
-                        property_path.len().saturating_add(16).saturating_add(child.len()),
-                    );
+                    let total_len = property_path.len().saturating_add(16).saturating_add(child.len());
+                    self.charge_buf(allocated_bytes, total_len)?;
+                    let mut property_hash = Vec::with_capacity(total_len);
                     property_hash.extend_from_slice(property_path.as_bytes());
                     property_hash.extend_from_slice(&key_md5);
                     property_hash.extend_from_slice(&child);
@@ -152,7 +220,6 @@ fn append_php_scalar_string(value: &Value, out: &mut String) {
             } else if let Some(u) = n.as_u64() {
                 out.push_str(&u.to_string());
             } else if let Some(f) = n.as_f64() {
-                // PHP prints whole-number floats like 1.0 as "1"
                 if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e14 {
                     out.push_str(&format!("{f:.0}"));
                 } else {

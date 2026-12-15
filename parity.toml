@@ -23,7 +23,7 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 133
+count = 148
 source = "self"
 
 [parity]
@@ -182,8 +182,9 @@ tests = [
 [[ability]]
 id = "diff.option.skip_json_merge_patch"
 upstream = "JsonDiff::SKIP_JSON_MERGE_PATCH"
-status = "covered"
+status = "diverged"
 core = false
+reason = "With SKIP_JSON_MERGE_PATCH (or STOP_ON_DIFF), Rust returns None from JsonDiff::merge_patch() instead of PHP's empty stdClass {} fallback, so callers can distinguish a skipped merge patch from a valid no-op object patch."
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::diff_fixtures_match_php",
   "conformance/fixtures/diff.json#diff-skip-json-merge-patch",
@@ -220,6 +221,29 @@ tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::tolerate_associative_arrays_flags_are_accepted_noops",
 ]
 
+[[ability]]
+id = "diff.object_array_transition"
+upstream = "JsonDiff container-kind transition between JSON object and JSON array"
+status = "diverged"
+core = false
+reason = "When a value changes between a JSON object and a JSON array, Rust emits a whole-value replacement op in the generated RFC 6902 patch and the full target container in the merge patch so round-trip application preserves the target container type, whereas PHP iterates members in the same namespace and can emit an empty or type-corrupting patch."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::diff_fixtures_match_php",
+  "conformance/fixtures/diff.json#diff-empty-array-to-object",
+  "conformance/fixtures/diff.json#diff-object-to-array-and-array-to-object",
+]
+
+[[ability]]
+id = "diff.rearrange_shrink_dense"
+upstream = "JsonDiff::REARRANGE_ARRAYS output when earlier elements are removed"
+status = "diverged"
+core = false
+reason = "When REARRANGE_ARRAYS removes earlier array elements, Rust always returns a valid dense JSON array in rearranged() and merge_patch() rather than PHP's sparse integer-keyed object representation."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::diff_fixtures_match_php",
+  "conformance/fixtures/diff.json#diff-rearrange-arrays-strip-first",
+]
+
 # ---------------------------------------------------------------------------
 # JsonPatch (RFC 6902)
 # ---------------------------------------------------------------------------
@@ -231,7 +255,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_fixtures_match_php",
-  "crates/laravel-rust-json-diff-core/tests/security.rs::patch_op_count_limit_enforced_on_import_and_apply",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::patch_op_count_limit_enforced_on_import_apply_and_diff",
   "conformance/fixtures/patch.json#patch-error-missing-op",
   "conformance/fixtures/patch.json#patch-error-invalid-path-type",
   "conformance/fixtures/patch.json#patch-error-unknown-op",
@@ -244,17 +268,35 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_fixtures_match_php",
-  "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_builder_op_and_json_str_roundtrip",
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_builder_op_serialize_and_flags",
   "conformance/fixtures/patch.json#patch-import-export-apply-basic",
 ]
 
 [[ability]]
 id = "patch.op"
-upstream = "JsonPatch::op(OpPath $op) builder for add, remove, replace, move, copy, test"
+upstream = "JsonPatch::op(OpPath $op) builder"
 status = "covered"
 core = true
 tests = [
-  "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_builder_op_and_json_str_roundtrip",
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_builder_op_serialize_and_flags",
+]
+
+[[ability]]
+id = "patch.ops.types"
+upstream = "JsonPatch\\OpPath, OpPathValue, OpPathFrom, Add, Remove, Replace, Move, Copy, Test"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_builder_op_serialize_and_flags",
+]
+
+[[ability]]
+id = "patch.set_flags"
+upstream = "JsonPatch::setFlags($flags)"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_builder_op_serialize_and_flags",
 ]
 
 [[ability]]
@@ -287,6 +329,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::rfc6902_example_vectors_match_php",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::patch_apply_is_atomic_and_replace_preserves_key_order",
   "conformance/fixtures/rfc6902-examples.json#rfc6902-a5-replace-value",
   "conformance/fixtures/patch.json#patch-error-replace-missing",
 ]
@@ -298,7 +341,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::rfc6902_example_vectors_match_php",
-  "crates/laravel-rust-json-diff-core/tests/security.rs::move_into_proper_descendant_rejected_per_rfc6902",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::move_into_proper_descendant_and_root_remove_rejected",
   "conformance/fixtures/rfc6902-examples.json#rfc6902-a6-move-value",
   "conformance/fixtures/rfc6902-examples.json#rfc6902-a7-move-array-element",
 ]
@@ -328,15 +371,37 @@ tests = [
 ]
 
 [[ability]]
+id = "patch.apply.test_rfc6902_equality"
+upstream = "JsonPatch::apply() test operation equality semantics (RFC 6902 Section 4.6)"
+status = "diverged"
+core = false
+reason = "Rust evaluates test operations with RFC 6902 Section 4.6 equality: {} and [] are distinct container types and JSON numbers compare by exact mathematical value (1 equals 1.0 without f64 rounding of large integers), whereas PHP delegates to JsonDiff which treats {} == [] and rejects 1 vs 1.0."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/security.rs::patch_test_distinguishes_empty_object_from_empty_array_and_rolls_back",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::patch_test_follows_rfc6902_numeric_equality_without_i64_rounding",
+]
+
+[[ability]]
 id = "patch.apply.stop_on_error"
 upstream = "JsonPatch::apply(&$original, $stopOnError = true) stop vs collect errors"
 status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::patch_fixtures_match_php",
-  "crates/laravel-rust-json-diff-core/tests/security.rs::patch_apply_is_atomic_on_error",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::continue_on_error_is_transactional_per_op_on_limit_and_pointer_errors",
   "conformance/fixtures/patch.json#patch-continue-on-error-collects-errors",
   "conformance/fixtures/patch.json#patch-continue-on-error-test-and-move-from",
+]
+
+[[ability]]
+id = "patch.apply.atomic_rollback"
+upstream = "JsonPatch::apply(&$original, true) mutation behaviour on failure"
+status = "diverged"
+core = false
+reason = "In stop-on-error mode, Rust applies patches to a working copy and commits only when every operation succeeds (RFC 6902 Section 5), and makes each operation transactional in continue-on-error mode, whereas PHP mutates $original in place and can leave partial edits behind on error."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/security.rs::patch_apply_is_atomic_and_replace_preserves_key_order",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::continue_on_error_is_transactional_per_op_on_limit_and_pointer_errors",
 ]
 
 [[ability]]
@@ -351,6 +416,16 @@ tests = [
 ]
 
 [[ability]]
+id = "patch.flags.uri_fragment_pointers"
+upstream = "JsonPatch::apply() pointer format acceptance"
+status = "diverged"
+core = false
+reason = "RFC 6902 patches accept only JSON-string pointers (/...) by default; URI fragment pointers (#/...) require opting in via PatchFlags::ALLOW_URI_FRAGMENT_POINTERS (set automatically on patches built by JsonDiff with DiffOptions::JSON_URI_FRAGMENT_ID)."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/security.rs::rfc6901_strict_escapes_percent_decoding_and_array_indices",
+]
+
+[[ability]]
 id = "patch.flags.tolerate_associative_arrays"
 upstream = "JsonPatch::TOLERATE_ASSOCIATIVE_ARRAYS"
 status = "diverged"
@@ -358,6 +433,17 @@ core = false
 reason = "Rust's serde_json::Value distinguishes JSON objects from arrays at the type level, so PHP associative-array coercion does not apply; PatchFlags::TOLERATE_ASSOCIATIVE_ARRAYS is accepted as a no-op."
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::tolerate_associative_arrays_flags_are_accepted_noops",
+]
+
+[[ability]]
+id = "patch.errors.metadata"
+upstream = "InvalidFieldTypeException, MissingFieldException, UnknownOperationException, PathException, PatchTestOperationFailedException accessors"
+status = "diverged"
+core = false
+reason = "Rust maps PHP's patch exceptions to typed Error variants carrying bounded operation metadata (op_index, field, op, path, actual_kind) and redacts raw document and operation values from error structs and Debug output to prevent memory amplification and sensitive-data leakage in logs."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::error_metadata_accessors_and_pointer_flags_work",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::test_failure_redacts_document_values_and_bounds_continue_diagnostics",
 ]
 
 # ---------------------------------------------------------------------------
@@ -371,10 +457,19 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::rfc7396_example_vectors_match_php",
-  "crates/laravel-rust-json-diff-core/tests/security.rs::rfc7396_non_object_target_with_empty_or_null_only_patch_becomes_empty_object",
   "conformance/fixtures/rfc7396-examples.json#rfc7396-s3-example-document",
   "conformance/fixtures/rfc7396-examples.json#rfc7396-a14-replace-root-array-with-object",
   "conformance/fixtures/rfc7396-examples.json#rfc7396-a15-create-nested-empty-object",
+]
+
+[[ability]]
+id = "merge_patch.apply.non_object_empty_patch"
+upstream = "JsonMergePatch::apply() on non-object target with {} or null-only patch"
+status = "diverged"
+core = false
+reason = "Per RFC 7396 Section 2, applying {} or a null-only object patch to a non-object target (such as [1, 2]) replaces the target with {}, whereas PHP leaves the non-object target unchanged when no non-null patch member is present."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/security.rs::rfc7396_edge_cases_and_unrepresentable_null_addition",
 ]
 
 [[ability]]
@@ -386,6 +481,16 @@ tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::rfc7396_example_vectors_match_php",
   "conformance/fixtures/rfc7396-examples.json#rfc7396-a07-nested-modify-and-delete-missing",
   "conformance/fixtures/rfc7396-examples.json#rfc7396-a10-replace-root-object-with-array",
+]
+
+[[ability]]
+id = "merge_patch.diff.unchanged_and_null_members"
+upstream = "JsonDiff::getMergePatch() on unchanged non-object roots and newly added null object members"
+status = "diverged"
+core = false
+reason = "For unchanged non-object roots (scalars or arrays), Rust returns the target value rather than PHP's {} (which would turn the scalar or array into an empty object on apply). JsonMergePatch::diff also returns Error::UnrepresentableMergePatch when adding or replacing an object member with null because RFC 7396 reserves null for member deletion."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/security.rs::rfc7396_edge_cases_and_unrepresentable_null_addition",
 ]
 
 # ---------------------------------------------------------------------------
@@ -427,6 +532,17 @@ tests = [
 ]
 
 [[ability]]
+id = "pointer.uri_fragment_rfc3986"
+upstream = "JsonPointer URI fragment encoding/decoding and strict tilde escape validation"
+status = "diverged"
+core = false
+reason = "Rust follows RFC 6901 Sections 3 and 6 strictly: escape_segment(k, true) uses RFC 3986 %20 encoding (with escape_segment_php_compat provided for PHP's + form encoding), split_path percent-decodes once before splitting, preserves literal +, rejects invalid %XX escapes and invalid UTF-8, and rejects malformed tilde escapes (~2 or trailing ~)."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/security.rs::rfc6901_strict_escapes_percent_decoding_and_array_indices",
+  "conformance/fixtures/pointer.json#pointer-rfc6901-s6-uri-space-key",
+]
+
+[[ability]]
 id = "pointer.get"
 upstream = "JsonPointer::get($holder, $pathItems) and getByPointer($holder, $pointer)"
 status = "covered"
@@ -440,15 +556,56 @@ tests = [
 
 [[ability]]
 id = "pointer.add"
-upstream = "JsonPointer::add(&$holder, $pathItems, $value, $flags)"
+upstream = "JsonPointer::add(&$holder, $pathItems, $value, $flags = JsonPointer::RECURSIVE_KEY_CREATION)"
 status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::pointer_fixtures_match_php",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::direct_pointer_add_enforces_aggregate_bytes_and_allows_in_budget_overwrite",
   "conformance/fixtures/pointer.json#pointer-add-recursive-key-creation",
   "conformance/fixtures/pointer.json#pointer-add-recursive-zero-creates-array",
   "conformance/fixtures/pointer.json#pointer-add-skip-if-isset-preserves-existing",
   "conformance/fixtures/pointer.json#pointer-add-array-insert-shifts",
+]
+
+[[ability]]
+id = "pointer.flags.recursive_key_creation"
+upstream = "JsonPointer::RECURSIVE_KEY_CREATION (default flag for add)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::error_metadata_accessors_and_pointer_flags_work",
+  "conformance/fixtures/pointer.json#pointer-add-recursive-key-creation",
+]
+
+[[ability]]
+id = "pointer.flags.strict_mode"
+upstream = "JsonPointer::STRICT_MODE"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::error_metadata_accessors_and_pointer_flags_work",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::rfc6901_strict_escapes_percent_decoding_and_array_indices",
+]
+
+[[ability]]
+id = "pointer.flags.skip_if_isset"
+upstream = "JsonPointer::SKIP_IF_ISSET"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::error_metadata_accessors_and_pointer_flags_work",
+  "conformance/fixtures/pointer.json#pointer-add-skip-if-isset-preserves-existing",
+]
+
+[[ability]]
+id = "pointer.flags.tolerate_associative_arrays"
+upstream = "JsonPointer::TOLERATE_ASSOCIATIVE_ARRAYS"
+status = "diverged"
+core = false
+reason = "Rust's serde_json::Value distinguishes JSON objects from arrays at the type level, so PHP associative-array coercion does not apply; PointerFlags::TOLERATE_ASSOCIATIVE_ARRAYS is accepted as a no-op."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::tolerate_associative_arrays_flags_are_accepted_noops",
 ]
 
 [[ability]]
@@ -464,6 +621,16 @@ tests = [
 ]
 
 [[ability]]
+id = "pointer.remove.root"
+upstream = "JsonPointer::remove(&$holder, []) on the root document"
+status = "diverged"
+core = false
+reason = "Removing the root pointer returns JsonPointerError::CannotRemoveRoot because a serde_json::Value has no absent-root state, whereas PHP returns without modifying the root."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/security.rs::move_into_proper_descendant_and_root_remove_rejected",
+]
+
+[[ability]]
 id = "pointer.php_objects"
 upstream = "JsonPointer property access on arbitrary PHP class instances"
 status = "diverged"
@@ -475,15 +642,36 @@ reason = "Rust operates on typed JSON values (serde_json::Value) rather than PHP
 # ---------------------------------------------------------------------------
 
 [[ability]]
+id = "hash.construct"
+upstream = "JsonHash::__construct($options = 0)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::error_metadata_accessors_and_pointer_flags_work",
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::hash_and_value_replace_fixtures_match_php",
+]
+
+[[ability]]
 id = "hash.xor_hash"
 upstream = "JsonHash::xorHash($data, $path = '')"
 status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::hash_and_value_replace_fixtures_match_php",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::diff_and_hash_enforce_retained_bytes_and_work_budgets",
   "conformance/fixtures/hash-and-replace.json#hash-default-array-order-sensitive-a",
   "conformance/fixtures/hash-and-replace.json#hash-rearrange-array-order-insensitive-a",
   "conformance/fixtures/hash-and-replace.json#hash-uri-fragment-escaping",
+]
+
+[[ability]]
+id = "value_replace.construct"
+upstream = "JsonValueReplace::__construct($search, $replace, $pathFilter = null)"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/conformance.rs::hash_and_value_replace_fixtures_match_php",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::value_replace_enforces_pre_clone_bytes_depth_regex_and_stages_paths",
 ]
 
 [[ability]]
@@ -493,8 +681,18 @@ status = "covered"
 core = false
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::hash_and_value_replace_fixtures_match_php",
-  "crates/laravel-rust-json-diff-core/tests/security.rs::value_replace_enforces_regex_size_and_amplification_limits",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::value_replace_enforces_pre_clone_bytes_depth_regex_and_stages_paths",
   "conformance/fixtures/hash-and-replace.json#value-replace-object-unordered-match",
   "conformance/fixtures/hash-and-replace.json#value-replace-with-path-filter",
   "conformance/fixtures/hash-and-replace.json#value-replace-scalar",
+]
+
+[[ability]]
+id = "value_replace.path_filter_regex"
+upstream = "JsonValueReplace path filter regex syntax and bounds"
+status = "diverged"
+core = false
+reason = "Rust compiles path filters with the finite-automaton regex crate using standard regex syntax (for example .*/data/.*) rather than PHP PCRE-delimited patterns (~.*/data/.*~), capping both raw pattern bytes and compiled size with max_regex_size to prevent ReDoS."
+tests = [
+  "crates/laravel-rust-json-diff-core/tests/security.rs::value_replace_enforces_pre_clone_bytes_depth_regex_and_stages_paths",
 ]

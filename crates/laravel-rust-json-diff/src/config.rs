@@ -3,7 +3,8 @@
 use laravel::config::Section;
 use laravel_rust_json_diff_core::{
     DEFAULT_MAX_DEPTH, DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_NODES, DEFAULT_MAX_PATCH_OPS,
-    DEFAULT_MAX_POINTER_SEGMENTS, DEFAULT_MAX_REGEX_SIZE, DiffOptions, Limits, PatchFlags,
+    DEFAULT_MAX_POINTER_SEGMENTS, DEFAULT_MAX_REGEX_SIZE, DEFAULT_MAX_WORK_STEPS, DiffOptions, Limits,
+    PatchFlags,
 };
 use thiserror::Error;
 
@@ -86,6 +87,10 @@ pub struct JsonDiffConfig {
     /// Maximum compiled size (bytes) for [`crate::JsonValueReplace`] path filter regexes.
     #[env("JSON_DIFF_MAX_REGEX_SIZE", default = DEFAULT_MAX_REGEX_SIZE)]
     pub max_regex_size: usize,
+
+    /// Maximum cumulative work steps charged per top-level operation.
+    #[env("JSON_DIFF_MAX_WORK_STEPS", default = DEFAULT_MAX_WORK_STEPS)]
+    pub max_work_steps: usize,
 }
 
 impl JsonDiffConfig {
@@ -98,6 +103,7 @@ impl JsonDiffConfig {
             ("JSON_DIFF_MAX_PATCH_OPS", self.max_patch_ops),
             ("JSON_DIFF_MAX_POINTER_SEGMENTS", self.max_pointer_segments),
             ("JSON_DIFF_MAX_REGEX_SIZE", self.max_regex_size),
+            ("JSON_DIFF_MAX_WORK_STEPS", self.max_work_steps),
         ] {
             if value == 0 {
                 return Err(ConfigError::ZeroLimit(name));
@@ -116,6 +122,7 @@ impl JsonDiffConfig {
             .with_max_patch_ops(self.max_patch_ops)
             .with_max_pointer_segments(self.max_pointer_segments)
             .with_max_regex_size(self.max_regex_size)
+            .with_max_work_steps(self.max_work_steps)
     }
 
     /// Builds the default [`DiffOptions`] enabled by this configuration.

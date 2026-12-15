@@ -1,10 +1,42 @@
 // Ported from swaggest/json-diff v3.12.1 (MIT): https://github.com/swaggest/json-diff
 
 //! Typed errors for JSON diff, patch, merge patch, pointer, hash, and value replacement.
+//!
+//! Error variants intentionally carry bounded metadata (paths, field names, operation indices,
+//! and JSON value kinds) rather than raw untrusted document payloads so logging an error cannot
+//! leak document contents or amplify memory.
 
-use crate::patch::PatchOp;
-use serde_json::Value;
 use thiserror::Error;
+
+/// Maximum byte length of attacker-controlled tokens retained in error strings.
+pub(crate) const MAX_DIAGNOSTIC_TOKEN_BYTES: usize = 64;
+
+/// Truncates a diagnostic token on a UTF-8 char boundary to at most `MAX_DIAGNOSTIC_TOKEN_BYTES`.
+pub(crate) fn bound_token(input: &str) -> String {
+    if input.len() <= MAX_DIAGNOSTIC_TOKEN_BYTES {
+        return input.to_owned();
+    }
+    let mut end = MAX_DIAGNOSTIC_TOKEN_BYTES;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = String::with_capacity(end + 3);
+    out.push_str(&input[..end]);
+    out.push_str("...");
+    out
+}
+
+/// Returns the JSON type name for a [`serde_json::Value`] without exposing its contents.
+pub(crate) const fn value_kind(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "boolean",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
+}
 
 /// Identifies which pointer field of a JSON Patch operation caused a [`Error::Path`] failure.
 ///
@@ -39,10 +71,10 @@ impl std::fmt::Display for PathField {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum LimitError {
-    /// Nesting depth exceeded [`crate::Limits::max_depth`].
+    /// Nesting depth exceeded [`crate::Limits::max_depth`] (or [`crate::HARD_MAX_DEPTH`]).
     #[error("maximum nesting depth exceeded (limit: {limit})")]
     DepthExceeded {
-        /// The configured depth limit.
+        /// The active depth limit.
         limit: usize,
     },
 
@@ -81,6 +113,22 @@ pub enum LimitError {
         /// The configured segment limit.
         limit: usize,
     },
+
+    /// Cumulative work steps exceeded [`crate::Limits::max_work_steps`].
+    #[error("maximum work budget exceeded ({steps} steps > limit {limit})")]
+    WorkBudgetExceeded {
+        /// Steps charged so far.
+        steps: usize,
+        /// Configured work step limit.
+        limit: usize,
+    },
+
+    /// Cumulative diagnostic bytes exceeded the safety cap in continue-on-error mode.
+    #[error("maximum error diagnostic budget exceeded (limit: {limit} bytes)")]
+    DiagnosticsBudgetExceeded {
+        /// Maximum aggregate diagnostic bytes retained.
+        limit: usize,
+    },
 }
 
 /// Errors produced by [`crate::JsonPointer`] operations.
@@ -92,28 +140,49 @@ pub enum JsonPointerError {
     /// A non-empty pointer did not start with `/` or `#`.
     #[error("Path must start with \"/\": {path}")]
     InvalidPrefix {
-        /// The malformed pointer string.
+        /// Bounded prefix of the malformed pointer string.
         path: String,
+    },
+
+    /// A `~` escape sequence was not `~0` or `~1` (RFC 6901 §3).
+    #[error("Invalid JSON Pointer tilde escape in segment: {segment}")]
+    InvalidEscape {
+        /// Bounded copy of the malformed segment.
+        segment: String,
+    },
+
+    /// A URI fragment pointer contained an incomplete or non-hex `%XX` escape.
+    #[error("Invalid percent-encoding in URI fragment pointer segment: {segment}")]
+    InvalidPercentEncoding {
+        /// Bounded copy of the malformed segment.
+        segment: String,
+    },
+
+    /// A URI fragment pointer percent-decoded to invalid UTF-8 bytes.
+    #[error("Invalid UTF-8 sequence in URI fragment pointer segment: {segment}")]
+    InvalidUtf8 {
+        /// Bounded copy of the malformed segment.
+        segment: String,
     },
 
     /// An intermediate path item did not exist and recursive key creation was disabled.
     #[error("Non-existent path item: {key}")]
     NonExistentPathItem {
-        /// The missing intermediate key.
+        /// Bounded copy of the missing intermediate key.
         key: String,
     },
 
     /// A target key or index was not found during `get` or `remove`.
     #[error("Key not found: {key}")]
     KeyNotFound {
-        /// The missing key.
+        /// Bounded copy of the missing key.
         key: String,
     },
 
     /// A non-integer or non-canonical key (such as leading zeros) was used on an array.
     #[error("Invalid key for array operation")]
     InvalidArrayIndex {
-        /// The invalid segment.
+        /// Bounded copy of the invalid segment.
         key: String,
     },
 
@@ -129,9 +198,17 @@ pub enum JsonPointerError {
     /// A negative integer index was supplied for an array operation.
     #[error("Negative index")]
     NegativeIndex {
-        /// The negative segment.
+        /// Bounded copy of the negative segment.
         key: String,
     },
+
+    /// The `-` append token appeared in a non-terminal pointer segment.
+    #[error("Array append token \"-\" is only valid as the final path segment")]
+    NonTerminalAppend,
+
+    /// Attempted to remove the root document (`""`), which has no parent container.
+    #[error("Cannot remove the root document")]
+    CannotRemoveRoot,
 
     /// A `move` operation attempted to move a location into a proper child of itself (RFC 6902 §4.4).
     #[error("Cannot move a location into a proper child of itself")]
@@ -144,7 +221,8 @@ pub enum JsonPointerError {
 
 /// Top-level error type for all `laravel-rust-json-diff-core` operations.
 ///
-/// Mirrors the `Swaggest\JsonDiff\Exception` hierarchy in PHP.
+/// Mirrors the `Swaggest\JsonDiff\Exception` hierarchy in PHP while keeping diagnostics
+/// bounded and redacting raw document payloads.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -154,52 +232,57 @@ pub enum Error {
 
     /// A required field (`op`, `path`, `value`, or `from`) was missing during patch import
     /// (`Swaggest\JsonDiff\MissingFieldException`).
-    #[error("Missing \"{field}\" in operation data")]
+    #[error("Missing \"{field}\" in operation data at index {op_index}")]
     MissingField {
         /// The missing field name.
-        field: String,
-        /// The raw operation value.
-        operation: Box<Value>,
+        field: &'static str,
+        /// Zero-based index of the invalid operation in the patch array.
+        op_index: usize,
     },
 
     /// A patch operation field had an unexpected JSON type
     /// (`Swaggest\JsonDiff\InvalidFieldTypeException`).
-    #[error("Invalid field type - \"{field}\" should be of type: {expected_type}")]
+    #[error("Invalid field type - \"{field}\" should be of type: {expected_type} (at index {op_index})")]
     InvalidFieldType {
         /// The field name.
-        field: String,
+        field: &'static str,
         /// The expected type name (for example `"string"`).
-        expected_type: String,
-        /// The raw operation value.
-        operation: Box<Value>,
+        expected_type: &'static str,
+        /// Zero-based index of the invalid operation in the patch array.
+        op_index: usize,
     },
 
     /// An unsupported `"op"` value was encountered during patch import
     /// (`Swaggest\JsonDiff\UnknownOperationException`).
-    #[error("Unknown \"op\": {op}")]
+    #[error("Unknown \"op\": {op} (at index {op_index})")]
     UnknownOperation {
-        /// The unrecognized operation name.
+        /// Bounded copy of the unrecognized operation name.
         op: String,
-        /// The raw operation value.
-        operation: Box<Value>,
+        /// Zero-based index of the invalid operation in the patch array.
+        op_index: usize,
     },
 
     /// A patch input was not an array or an operation element was not a JSON object.
     #[error("{message}")]
     InvalidOperation {
         /// Human-readable error message.
-        message: String,
-        /// The offending JSON value.
-        operation: Box<Value>,
+        message: &'static str,
+        /// Zero-based operation index when the failure occurred on an array element.
+        op_index: Option<usize>,
     },
 
     /// A JSON Patch `test` operation failed (`Swaggest\JsonDiff\PatchTestOperationFailedException`).
-    #[error("Test operation failed at path \"{}\"", operation.path())]
+    ///
+    /// Raw document values are redacted so logging this error cannot expose sensitive data.
+    #[error("Test operation failed at path \"{path}\" (op index {op_index}, actual type: {actual_kind})")]
     TestFailed {
-        /// The failing `test` operation.
-        operation: Box<PatchOp>,
-        /// The actual value found in the document.
-        actual: Box<Value>,
+        /// Bounded target JSON Pointer path of the failing `test` operation.
+        path: String,
+        /// Zero-based index of the failing operation within the patch.
+        op_index: usize,
+        /// JSON type name (`"null"`, `"boolean"`, `"number"`, `"string"`, `"array"`, `"object"`)
+        /// of the actual value found at `path`.
+        actual_kind: &'static str,
     },
 
     /// A JSON Pointer error occurred while applying a specific patch operation
@@ -211,18 +294,29 @@ pub enum Error {
         /// The underlying pointer error.
         #[source]
         source: Box<JsonPointerError>,
-        /// The failing patch operation.
-        operation: Box<PatchOp>,
+        /// Operation name (`"add"`, `"remove"`, `"replace"`, `"move"`, `"copy"`, or `"test"`).
+        op: &'static str,
+        /// Bounded pointer string from the failing field.
+        path: String,
         /// Whether the error occurred on `"path"` or `"from"`.
         field: PathField,
         /// Zero-based index of the failing operation within the patch.
         op_index: usize,
     },
 
+    /// A diff cannot be represented losslessly as an RFC 7396 JSON Merge Patch (for example,
+    /// adding a new object member whose value is `null`, since RFC 7396 interprets `null` as
+    /// member deletion).
+    #[error("RFC 7396 JSON Merge Patch cannot represent a new null object member at \"{path}\"")]
+    UnrepresentableMergePatch {
+        /// Bounded JSON Pointer path of the unrepresentable member.
+        path: String,
+    },
+
     /// An invalid or oversized regular expression was passed to [`crate::JsonValueReplace`].
     #[error("Invalid path filter regex: {message}")]
     InvalidRegex {
-        /// Details from the regex compiler.
+        /// Bounded summary of the regex compilation error.
         message: String,
     },
 

@@ -2,10 +2,11 @@
 
 //! RFC 6902 JSON Patch representation, import/export, and bounded atomic application.
 
-use crate::diff::{DiffOptions, JsonDiff};
-use crate::error::{Error, JsonPointerError, LimitError, PathField};
-use crate::limits::{Limits, check_growth, measure_value};
-use crate::pointer::{JsonPointer, PointerFlags};
+use crate::error::{Error, JsonPointerError, LimitError, PathField, bound_token, value_kind};
+use crate::limits::{
+    Limits, ValueMetrics, WorkBudget, check_delta, drop_value_iteratively, json_values_equal, measure_value,
+};
+use crate::pointer::{JsonPointer, PointerFlags, parse_array_index_checked, parse_canonical_array_index};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::ops::{BitOr, BitOrAssign};
@@ -30,6 +31,11 @@ impl PatchFlags {
     /// flag has no runtime effect.
     pub const TOLERATE_ASSOCIATIVE_ARRAYS: Self = Self(8);
 
+    /// Allow RFC 6901 `#/...` URI fragment pointers in patch operations (disabled by default
+    /// for strict RFC 6902 compliance; enabled automatically on patches produced by
+    /// `JsonDiff` with `DiffOptions::JSON_URI_FRAGMENT_ID`).
+    pub const ALLOW_URI_FRAGMENT_POINTERS: Self = Self(16);
+
     /// Returns `true` if all bits in `other` are set in `self`.
     #[must_use]
     pub const fn contains(self, other: Self) -> bool {
@@ -42,7 +48,7 @@ impl PatchFlags {
         Self(self.0 | other.0)
     }
 
-    /// Returns the raw PHP-compatible bitmask value.
+    /// Returns the raw bitmask value.
     #[must_use]
     pub const fn bits(self) -> u32 {
         self.0
@@ -323,11 +329,14 @@ impl JsonPatch {
     }
 
     /// Imports a `JsonPatch` from a JSON array [`Value`] while enforcing `limits`.
+    ///
+    /// Validates structure, operation count, depth, nodes, and bytes before cloning any operation
+    /// payloads.
     pub fn import_with_limits(data: &Value, limits: &Limits) -> Result<Self, Error> {
         let Some(ops) = data.as_array() else {
             return Err(Error::InvalidOperation {
-                message: "Invalid patch document - should be a JSON array".to_owned(),
-                operation: Box::new(data.clone()),
+                message: "Invalid patch document - should be a JSON array",
+                op_index: None,
             });
         };
 
@@ -339,31 +348,31 @@ impl JsonPatch {
             .into());
         }
 
-        // Validate total patch value bounds upfront to reject oversized/deeply-nested untrusted patches.
+        // Validate total patch value bounds upfront without cloning untrusted inputs.
         limits.validate_value(data)?;
 
         let mut patch = Self::new();
-        for op_val in ops {
+        for (op_index, op_val) in ops.iter().enumerate() {
             let Some(obj) = op_val.as_object() else {
                 return Err(Error::InvalidOperation {
-                    message: "Invalid patch operation - should be a JSON object".to_owned(),
-                    operation: Box::new(op_val.clone()),
+                    message: "Invalid patch operation - should be a JSON object",
+                    op_index: Some(op_index),
                 });
             };
 
             let op_field = match obj.get("op") {
                 None | Some(Value::Null) => {
                     return Err(Error::MissingField {
-                        field: "op".to_owned(),
-                        operation: Box::new(op_val.clone()),
+                        field: "op",
+                        op_index,
                     });
                 }
                 Some(Value::String(s)) => s.as_str(),
                 Some(_) => {
                     return Err(Error::InvalidFieldType {
-                        field: "op".to_owned(),
-                        expected_type: "string".to_owned(),
-                        operation: Box::new(op_val.clone()),
+                        field: "op",
+                        expected_type: "string",
+                        op_index,
                     });
                 }
             };
@@ -371,16 +380,16 @@ impl JsonPatch {
             let path_field = match obj.get("path") {
                 None | Some(Value::Null) => {
                     return Err(Error::MissingField {
-                        field: "path".to_owned(),
-                        operation: Box::new(op_val.clone()),
+                        field: "path",
+                        op_index,
                     });
                 }
                 Some(Value::String(s)) => s.clone(),
                 Some(_) => {
                     return Err(Error::InvalidFieldType {
-                        field: "path".to_owned(),
-                        expected_type: "string".to_owned(),
-                        operation: Box::new(op_val.clone()),
+                        field: "path",
+                        expected_type: "string",
+                        op_index,
                     });
                 }
             };
@@ -389,9 +398,9 @@ impl JsonPatch {
                 "add" => {
                     let value = obj
                         .get("value")
-                        .ok_or_else(|| Error::MissingField {
-                            field: "value".to_owned(),
-                            operation: Box::new(op_val.clone()),
+                        .ok_or(Error::MissingField {
+                            field: "value",
+                            op_index,
                         })?
                         .clone();
                     PatchOp::Add {
@@ -403,9 +412,9 @@ impl JsonPatch {
                 "replace" => {
                     let value = obj
                         .get("value")
-                        .ok_or_else(|| Error::MissingField {
-                            field: "value".to_owned(),
-                            operation: Box::new(op_val.clone()),
+                        .ok_or(Error::MissingField {
+                            field: "value",
+                            op_index,
                         })?
                         .clone();
                     PatchOp::Replace {
@@ -416,9 +425,9 @@ impl JsonPatch {
                 "test" => {
                     let value = obj
                         .get("value")
-                        .ok_or_else(|| Error::MissingField {
-                            field: "value".to_owned(),
-                            operation: Box::new(op_val.clone()),
+                        .ok_or(Error::MissingField {
+                            field: "value",
+                            op_index,
                         })?
                         .clone();
                     PatchOp::Test {
@@ -430,16 +439,16 @@ impl JsonPatch {
                     let from_field = match obj.get("from") {
                         None | Some(Value::Null) => {
                             return Err(Error::MissingField {
-                                field: "from".to_owned(),
-                                operation: Box::new(op_val.clone()),
+                                field: "from",
+                                op_index,
                             });
                         }
                         Some(Value::String(s)) => s.clone(),
                         Some(_) => {
                             return Err(Error::InvalidFieldType {
-                                field: "from".to_owned(),
-                                expected_type: "string".to_owned(),
-                                operation: Box::new(op_val.clone()),
+                                field: "from",
+                                expected_type: "string",
+                                op_index,
                             });
                         }
                     };
@@ -457,8 +466,8 @@ impl JsonPatch {
                 }
                 unknown => {
                     return Err(Error::UnknownOperation {
-                        op: unknown.to_owned(),
-                        operation: Box::new(op_val.clone()),
+                        op: bound_token(unknown),
+                        op_index,
                     });
                 }
             };
@@ -509,14 +518,32 @@ impl JsonPatch {
         }
 
         let mut metrics = limits.validate_value(original)?;
+        let mut budget = WorkBudget::new(limits);
         let mut working = original.clone();
+        let allow_uri = self.flags.contains(PatchFlags::ALLOW_URI_FRAGMENT_POINTERS);
         let ptr_flags = self.flags.to_pointer_flags();
 
         for (op_index, operation) in self.operations.iter().enumerate() {
-            metrics = apply_single_op(&mut working, operation, op_index, ptr_flags, metrics, limits)?;
+            metrics = match apply_single_op(
+                &mut working,
+                operation,
+                op_index,
+                ptr_flags,
+                allow_uri,
+                metrics,
+                limits,
+                &mut budget,
+            ) {
+                Ok(next) => next,
+                Err(err) => {
+                    drop_value_iteratively(working);
+                    return Err(err);
+                }
+            };
         }
 
-        *original = working;
+        let old = std::mem::replace(original, working);
+        drop_value_iteratively(old);
         Ok(())
     }
 
@@ -525,14 +552,16 @@ impl JsonPatch {
     ///
     /// Mirrors `JsonPatch::apply(&$original, false)`.
     ///
-    /// Hard resource [`LimitError`] violations abort immediately to prevent resource exhaustion.
+    /// Each operation is transactional: a failing operation or hard [`LimitError`] does not
+    /// partially modify `original`, and hard resource limit violations abort remaining operations
+    /// immediately.
     pub fn apply_continue_on_error(&self, original: &mut Value) -> Vec<Error> {
         self.apply_continue_on_error_with_limits(original, &Limits::default())
     }
 
     /// Applies all operations in sequence without stopping on operation errors while enforcing
-    /// `limits`. Hard [`LimitError`] violations abort immediately and are appended to the returned
-    /// error list.
+    /// `limits`. Hard [`LimitError`] violations abort immediately without committing the
+    /// violating operation.
     pub fn apply_continue_on_error_with_limits(&self, original: &mut Value, limits: &Limits) -> Vec<Error> {
         let mut errors = Vec::new();
         if self.operations.len() > limits.max_patch_ops() {
@@ -554,19 +583,32 @@ impl JsonPatch {
             }
         };
 
+        let mut budget = WorkBudget::new(limits);
+        let allow_uri = self.flags.contains(PatchFlags::ALLOW_URI_FRAGMENT_POINTERS);
         let ptr_flags = self.flags.to_pointer_flags();
+        let diag_limit = limits.max_document_bytes();
+        let mut diag_bytes: usize = 0;
+
         for (op_index, operation) in self.operations.iter().enumerate() {
-            match apply_single_op(original, operation, op_index, ptr_flags, metrics, limits) {
+            match apply_single_op(
+                original,
+                operation,
+                op_index,
+                ptr_flags,
+                allow_uri,
+                metrics,
+                limits,
+                &mut budget,
+            ) {
                 Ok(new_metrics) => metrics = new_metrics,
                 Err(err) => {
-                    let is_limit = matches!(
-                        &err,
-                        Error::LimitExceeded(_) | Error::Pointer(JsonPointerError::LimitExceeded(_))
-                    ) || matches!(
-                        &err,
-                        Error::Path { source, .. }
-                            if matches!(source.as_ref(), JsonPointerError::LimitExceeded(_))
-                    );
+                    let is_limit = is_limit_error(&err);
+                    let err_bytes = err.to_string().len().saturating_add(64);
+                    diag_bytes = diag_bytes.saturating_add(err_bytes);
+                    if !is_limit && diag_bytes > diag_limit {
+                        errors.push(LimitError::DiagnosticsBudgetExceeded { limit: diag_limit }.into());
+                        break;
+                    }
                     errors.push(err);
                     if is_limit {
                         break;
@@ -587,60 +629,173 @@ impl Serialize for JsonPatch {
     }
 }
 
+fn is_limit_error(err: &Error) -> bool {
+    matches!(
+        err,
+        Error::LimitExceeded(_) | Error::Pointer(JsonPointerError::LimitExceeded(_))
+    ) || matches!(
+        err,
+        Error::Path { source, .. }
+            if matches!(source.as_ref(), JsonPointerError::LimitExceeded(_))
+    )
+}
+
+fn split_patch_pointer(
+    pointer: &str,
+    allow_uri: bool,
+    limits: &Limits,
+) -> Result<Vec<String>, JsonPointerError> {
+    if allow_uri {
+        JsonPointer::split_path_with_limits(pointer, limits)
+    } else {
+        JsonPointer::split_json_string_path_with_limits(pointer, limits)
+    }
+}
+
 fn wrap_path_err(err: JsonPointerError, operation: &PatchOp, field: PathField, op_index: usize) -> Error {
     if let JsonPointerError::LimitExceeded(limit_err) = err {
         return Error::LimitExceeded(limit_err);
     }
+    let field_path = match field {
+        PathField::Path => operation.path(),
+        PathField::From => operation.from_path().unwrap_or(""),
+    };
     Error::Path {
         message: err.to_string(),
         source: Box::new(err),
-        operation: Box::new(operation.clone()),
+        op: operation.op_name(),
+        path: bound_token(field_path),
         field,
         op_index,
     }
 }
 
+/// Estimates array insert shift steps for charging against [`WorkBudget`].
+fn array_insert_shift_steps(doc: &Value, segments: &[String]) -> usize {
+    if segments.is_empty() {
+        return 1;
+    }
+    let Ok(parent) = JsonPointer::get(doc, &segments[..segments.len() - 1]) else {
+        return 1;
+    };
+    if let Value::Array(arr) = parent {
+        let leaf = &segments[segments.len() - 1];
+        if let Some(idx) = parse_canonical_array_index(leaf)
+            && idx < arr.len()
+        {
+            return arr.len().saturating_sub(idx).max(1);
+        }
+    }
+    1
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_single_op(
     doc: &mut Value,
     operation: &PatchOp,
     op_index: usize,
     ptr_flags: PointerFlags,
-    current_metrics: crate::limits::ValueMetrics,
+    allow_uri: bool,
+    current_metrics: ValueMetrics,
     limits: &Limits,
-) -> Result<crate::limits::ValueMetrics, Error> {
-    let path_items = JsonPointer::split_path_with_limits(operation.path(), limits)
+    budget: &mut WorkBudget,
+) -> Result<ValueMetrics, Error> {
+    budget.charge(1)?;
+    let path_items = split_patch_pointer(operation.path(), allow_uri, limits)
         .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
 
     match operation {
         PatchOp::Add { value, .. } => {
-            let added_metrics = measure_value(value, limits)?;
-            check_growth(current_metrics, added_metrics, path_items.len(), limits)?;
-            JsonPointer::add_with_limits(doc, &path_items, value.clone(), ptr_flags, limits)
-                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
-            Ok(limits.validate_value(doc)?)
+            // Measure borrowed value first to avoid cloning an unvalidated programmatic Value.
+            let val_metrics = measure_value(value, limits)?;
+            budget.charge(
+                val_metrics
+                    .nodes
+                    .saturating_add(array_insert_shift_steps(doc, &path_items)),
+            )?;
+            let next_metrics = JsonPointer::add_with_metrics(
+                doc,
+                &path_items,
+                value.clone(),
+                ptr_flags,
+                current_metrics,
+                limits,
+            )
+            .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+            Ok(next_metrics)
         }
         PatchOp::Copy { from, .. } => {
-            let from_items = JsonPointer::split_path_with_limits(from, limits)
+            let from_items = split_patch_pointer(from, allow_uri, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
             let borrowed = JsonPointer::get_with_limits(doc, &from_items, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
-            // Check amplification BEFORE cloning the subtree!
+            // Validate subtree size and projected growth BEFORE cloning to stop copy bombs!
             let copied_metrics = measure_value(borrowed, limits)?;
-            check_growth(current_metrics, copied_metrics, path_items.len(), limits)?;
+            budget.charge(
+                copied_metrics
+                    .nodes
+                    .saturating_add(array_insert_shift_steps(doc, &path_items)),
+            )?;
+            // Quick pre-check before cloning so we don't even allocate a giant clone if it will exceed bounds.
+            let max_depth = limits.effective_max_depth();
+            if path_items.len().saturating_add(copied_metrics.depth) > max_depth {
+                return Err(LimitError::DepthExceeded { limit: max_depth }.into());
+            }
+            if copied_metrics.nodes > limits.max_nodes() {
+                return Err(LimitError::NodesExceeded {
+                    nodes: copied_metrics.nodes,
+                    limit: limits.max_nodes(),
+                }
+                .into());
+            }
+            // Check conservative upper bound (allowing overwrite delta inside add_with_metrics).
+            let existing_at_target = JsonPointer::get_with_limits(doc, &path_items, limits)
+                .ok()
+                .and_then(|v| measure_value(v, limits).ok());
+            // Only subtract existing if target is an object member (array add inserts rather than overwrites).
+            let target_is_object_member = !path_items.is_empty()
+                && JsonPointer::get_with_limits(doc, &path_items[..path_items.len() - 1], limits)
+                    .is_ok_and(Value::is_object);
+            let displaced = if target_is_object_member {
+                existing_at_target
+            } else {
+                None
+            };
+            check_delta(
+                current_metrics,
+                displaced,
+                copied_metrics,
+                0,
+                path_items.len(),
+                limits,
+            )?;
+
             let cloned = borrowed.clone();
-            JsonPointer::add_with_limits(doc, &path_items, cloned, ptr_flags, limits)
-                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
-            Ok(limits.validate_value(doc)?)
+            let next_metrics =
+                JsonPointer::add_with_metrics(doc, &path_items, cloned, ptr_flags, current_metrics, limits)
+                    .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+            Ok(next_metrics)
         }
         PatchOp::Move { from, .. } => {
-            let from_items = JsonPointer::split_path_with_limits(from, limits)
+            let from_items = split_patch_pointer(from, allow_uri, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
+
+            if from_items.is_empty() {
+                return Err(wrap_path_err(
+                    JsonPointerError::CannotRemoveRoot,
+                    operation,
+                    PathField::From,
+                    op_index,
+                ));
+            }
+
+            // Ensure `from` exists first so missing-source errors always report `from`.
+            let borrowed = JsonPointer::get_with_limits(doc, &from_items, limits)
+                .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
+            let moved_metrics = measure_value(borrowed, limits)?;
 
             // RFC 6902 §4.4: `from` MUST NOT be a proper prefix of `path`.
             if path_items.len() > from_items.len() && path_items[..from_items.len()] == from_items {
-                // Verify `from` exists first so missing-source errors still report `from`.
-                let _ = JsonPointer::get_with_limits(doc, &from_items, limits)
-                    .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
                 return Err(wrap_path_err(
                     JsonPointerError::MoveIntoSelfChild,
                     operation,
@@ -649,68 +804,241 @@ fn apply_single_op(
                 ));
             }
 
-            // Ensure `from` exists and validate target depth before mutating `doc`
-            let borrowed = JsonPointer::get_with_limits(doc, &from_items, limits)
-                .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
-            let moved_metrics = measure_value(borrowed, limits)?;
-            if path_items.len().saturating_add(moved_metrics.depth) > limits.max_depth() {
-                return Err(LimitError::DepthExceeded {
-                    limit: limits.max_depth(),
-                }
-                .into());
+            // Self-move (`from == path`) is a validated no-op.
+            if from_items == path_items {
+                return Ok(current_metrics);
             }
 
-            // Use a temporary clone when mutating so a failing `add` never leaves `from` deleted in continue-on-error mode.
-            let mut candidate = doc.clone();
-            let removed = JsonPointer::remove_with_limits(&mut candidate, &from_items, ptr_flags, limits)
-                .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
-            JsonPointer::add_with_limits(&mut candidate, &path_items, removed, ptr_flags, limits)
+            let max_depth = limits.effective_max_depth();
+            if path_items.len().saturating_add(moved_metrics.depth) > max_depth {
+                return Err(LimitError::DepthExceeded { limit: max_depth }.into());
+            }
+
+            // Preflight destination reachability BEFORE removing `from` so failed moves never
+            // mutate `doc` (without cloning the whole document!).
+            preflight_move_destination(doc, &from_items, &path_items, ptr_flags, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
-            let new_metrics = limits.validate_value(&candidate)?;
-            *doc = candidate;
-            Ok(new_metrics)
+
+            let (removed, cost) = JsonPointer::remove_unchecked_holder(doc, &from_items, ptr_flags, limits)
+                .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
+            budget.charge(
+                cost.shift_steps
+                    .saturating_add(array_insert_shift_steps(doc, &path_items)),
+            )?;
+
+            let after_remove_metrics = ValueMetrics {
+                nodes: current_metrics.nodes.saturating_sub(moved_metrics.nodes),
+                estimated_bytes: current_metrics
+                    .estimated_bytes
+                    .saturating_sub(moved_metrics.estimated_bytes)
+                    .saturating_sub(cost.overhead_bytes),
+                depth: current_metrics.depth,
+            };
+
+            match JsonPointer::add_with_metrics(
+                doc,
+                &path_items,
+                removed,
+                ptr_flags,
+                after_remove_metrics,
+                limits,
+            ) {
+                Ok(next_metrics) => Ok(next_metrics),
+                Err(e) => Err(wrap_path_err(e, operation, PathField::Path, op_index)),
+            }
         }
         PatchOp::Remove { .. } => {
-            JsonPointer::remove_with_limits(doc, &path_items, ptr_flags, limits)
+            let borrowed = JsonPointer::get_with_limits(doc, &path_items, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
-            Ok(limits.validate_value(doc)?)
+            let removed_metrics = measure_value(borrowed, limits)?;
+            let (removed, cost) = JsonPointer::remove_unchecked_holder(doc, &path_items, ptr_flags, limits)
+                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+            drop_value_iteratively(removed);
+            budget.charge(cost.shift_steps)?;
+            Ok(ValueMetrics {
+                nodes: current_metrics.nodes.saturating_sub(removed_metrics.nodes),
+                estimated_bytes: current_metrics
+                    .estimated_bytes
+                    .saturating_sub(removed_metrics.estimated_bytes)
+                    .saturating_sub(cost.overhead_bytes),
+                depth: current_metrics.depth,
+            })
         }
         PatchOp::Replace { value, .. } => {
-            let _ = JsonPointer::get_with_limits(doc, &path_items, limits)
-                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
             let replacement_metrics = measure_value(value, limits)?;
-            if path_items.len().saturating_add(replacement_metrics.depth) > limits.max_depth() {
-                return Err(LimitError::DepthExceeded {
-                    limit: limits.max_depth(),
-                }
-                .into());
-            }
-            let mut candidate = doc.clone();
-            JsonPointer::remove_with_limits(&mut candidate, &path_items, ptr_flags, limits)
+            budget.charge(replacement_metrics.nodes)?;
+
+            // Locate existing slot mutably in place (preserves object key order and avoids
+            // whole-document cloning!).
+            let existing = get_mut_slot(doc, &path_items, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
-            JsonPointer::add_with_limits(&mut candidate, &path_items, value.clone(), ptr_flags, limits)
-                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
-            let new_metrics = limits.validate_value(&candidate)?;
-            *doc = candidate;
-            Ok(new_metrics)
-        }
-        PatchOp::Test { value, .. } => {
-            let actual = JsonPointer::get_with_limits(doc, &path_items, limits)
-                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
-            let diff = JsonDiff::with_limits::<&str>(
-                value,
-                actual,
-                DiffOptions::STOP_ON_DIFF | DiffOptions::SKIP_JSON_PATCH | DiffOptions::SKIP_JSON_MERGE_PATCH,
-                &[],
+            let old_metrics = measure_value(existing, limits)?;
+
+            let next_metrics = check_delta(
+                current_metrics,
+                Some(old_metrics),
+                replacement_metrics,
+                0,
+                path_items.len(),
                 limits,
             )?;
-            if diff.diff_cnt() != 0 {
+
+            let old = std::mem::replace(existing, value.clone());
+            drop_value_iteratively(old);
+            Ok(next_metrics)
+        }
+        PatchOp::Test { value, .. } => {
+            let _ = measure_value(value, limits)?;
+            let actual = JsonPointer::get_with_limits(doc, &path_items, limits)
+                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+            let equal = json_values_equal(value, actual, true, limits, budget)?;
+            if !equal {
                 return Err(Error::TestFailed {
-                    operation: Box::new(operation.clone()),
-                    actual: Box::new(actual.clone()),
+                    path: bound_token(operation.path()),
+                    op_index,
+                    actual_kind: value_kind(actual),
                 });
             }
             Ok(current_metrics)
         }
     }
+}
+
+/// Validates that `path_items` will be a valid `add` destination after `from_items` is removed
+/// from `doc`, without cloning `doc`.
+fn preflight_move_destination(
+    doc: &Value,
+    from_items: &[String],
+    path_items: &[String],
+    ptr_flags: PointerFlags,
+    limits: &Limits,
+) -> Result<(), JsonPointerError> {
+    if path_items.is_empty() {
+        return Ok(());
+    }
+    let from_parent = &from_items[..from_items.len() - 1];
+    let from_leaf = &from_items[from_items.len() - 1];
+    let dest_parent_segs = &path_items[..path_items.len() - 1];
+    let dest_leaf = &path_items[path_items.len() - 1];
+
+    let dest_parent = JsonPointer::get_with_limits(doc, dest_parent_segs, limits).map_err(|_| {
+        // Find the first missing intermediate segment for accurate error reporting.
+        let mut cur = doc;
+        for seg in dest_parent_segs {
+            match cur {
+                Value::Object(m) => {
+                    if let Some(next) = m.get(seg) {
+                        cur = next;
+                    } else {
+                        return JsonPointerError::NonExistentPathItem {
+                            key: bound_token(seg),
+                        };
+                    }
+                }
+                Value::Array(a) => {
+                    if let Some(i) = parse_canonical_array_index(seg)
+                        && let Some(next) = a.get(i)
+                    {
+                        cur = next;
+                    } else {
+                        return JsonPointerError::NonExistentPathItem {
+                            key: bound_token(seg),
+                        };
+                    }
+                }
+                _ => {
+                    return JsonPointerError::NonExistentPathItem {
+                        key: bound_token(seg),
+                    };
+                }
+            }
+        }
+        JsonPointerError::NonExistentPathItem {
+            key: bound_token(dest_leaf),
+        }
+    })?;
+
+    match dest_parent {
+        Value::Object(_) => Ok(()),
+        Value::Array(arr) => {
+            if dest_leaf == "-" {
+                return Ok(());
+            }
+            let same_array = from_parent == dest_parent_segs;
+            let effective_len = if same_array && parse_canonical_array_index(from_leaf).is_some() {
+                arr.len().saturating_sub(1)
+            } else {
+                arr.len()
+            };
+            if effective_len == 0
+                && !ptr_flags.contains(PointerFlags::STRICT_MODE)
+                && parse_array_index_checked(dest_leaf).is_err()
+            {
+                // Empty array coercion allowed if not strict and non-numeric key
+                if !dest_leaf
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_digit() || b == b'-' || b == b'+')
+                {
+                    return Ok(());
+                }
+            }
+            let idx = parse_array_index_checked(dest_leaf)?;
+            if idx > effective_len {
+                return Err(JsonPointerError::IndexOutOfBounds {
+                    index: idx,
+                    len: effective_len,
+                });
+            }
+            Ok(())
+        }
+        _ => Err(JsonPointerError::InvalidArrayIndex {
+            key: bound_token(dest_leaf),
+        }),
+    }
+}
+
+/// Returns a mutable reference to an existing slot at `segments`, preserving object key order.
+fn get_mut_slot<'a>(
+    holder: &'a mut Value,
+    segments: &[String],
+    limits: &Limits,
+) -> Result<&'a mut Value, JsonPointerError> {
+    if segments.len() > limits.max_pointer_segments() {
+        return Err(LimitError::PointerSegmentsExceeded {
+            count: segments.len(),
+            limit: limits.max_pointer_segments(),
+        }
+        .into());
+    }
+    if segments.len() > limits.effective_max_depth() {
+        return Err(LimitError::DepthExceeded {
+            limit: limits.effective_max_depth(),
+        }
+        .into());
+    }
+    let mut current = holder;
+    for seg in segments {
+        match current {
+            Value::Object(map) => {
+                current = map.get_mut(seg).ok_or_else(|| JsonPointerError::KeyNotFound {
+                    key: bound_token(seg),
+                })?;
+            }
+            Value::Array(arr) => {
+                let idx = parse_canonical_array_index(seg).ok_or_else(|| JsonPointerError::KeyNotFound {
+                    key: bound_token(seg),
+                })?;
+                current = arr.get_mut(idx).ok_or_else(|| JsonPointerError::KeyNotFound {
+                    key: bound_token(seg),
+                })?;
+            }
+            _ => {
+                return Err(JsonPointerError::KeyNotFound {
+                    key: bound_token(seg),
+                });
+            }
+        }
+    }
+    Ok(current)
 }

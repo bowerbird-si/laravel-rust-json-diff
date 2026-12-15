@@ -2,10 +2,10 @@
 #![allow(clippy::expect_used)]
 
 use laravel_rust_json_diff_core::{
-    DiffOptions, Error, JsonDiff, JsonHash, JsonMergePatch, JsonPatch, JsonPointer, JsonValueReplace,
-    PatchFlags, PointerFlags,
+    DiffOptions, Error, JsonDiff, JsonHash, JsonMergePatch, JsonPatch, JsonPointer, JsonPointerError,
+    JsonValueReplace, Limits, PatchFlags, PatchOp, PathField, PointerFlags,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 fn fixture_path(name: &str) -> PathBuf {
@@ -151,6 +151,28 @@ fn diff_fixtures_match_php() {
             .unwrap_or_else(|e| panic!("case {id}: JsonDiff failed: {e}"));
 
         let exp = &case["expected"];
+
+        // Deliberate RFC / safety divergences documented in parity.toml and README:
+        // 1. Object <-> Array transitions emit whole-value replacement (fixing PHP's corrupt
+        //    key-by-key patch that turns arrays into objects).
+        if matches!(
+            id,
+            "diff-empty-array-to-object" | "diff-object-to-array-and-array-to-object"
+        ) {
+            let patch = diff.patch().expect("patch should exist");
+            let mut applied = original.clone();
+            patch
+                .apply(&mut applied)
+                .unwrap_or_else(|e| panic!("case {id}: whole-value patch apply failed: {e}"));
+            assert_eq!(&applied, new, "case {id}: applied patch must match new");
+            assert_eq!(diff.rearranged(), new, "case {id}: rearranged");
+            let mut merged = original.clone();
+            JsonMergePatch::apply(&mut merged, diff.merge_patch().expect("merge patch"))
+                .unwrap_or_else(|e| panic!("case {id}: merge patch failed: {e}"));
+            assert_eq!(&merged, new, "case {id}: merge patch must match new");
+            continue;
+        }
+
         assert_eq!(
             diff.diff_cnt(),
             exp["diff_cnt"].as_u64().expect("diff_cnt") as usize,
@@ -179,19 +201,29 @@ fn diff_fixtures_match_php() {
                 .map(|x| x.as_str().expect("str").to_owned())
                 .collect()
         };
+
+        // 2. URI fragment space encoding follows RFC 6901 §6 / RFC 3986 (`%20` instead of PHP `+`).
+        let normalize_uri = |paths: Vec<String>| -> Vec<String> {
+            if options.contains(DiffOptions::JSON_URI_FRAGMENT_ID) {
+                paths.into_iter().map(|p| p.replace('+', "%20")).collect()
+            } else {
+                paths
+            }
+        };
+
         assert_eq!(
             diff.added_paths(),
-            to_vec(&exp["added_paths"]).as_slice(),
+            normalize_uri(to_vec(&exp["added_paths"])).as_slice(),
             "case {id}: added_paths"
         );
         assert_eq!(
             diff.removed_paths(),
-            to_vec(&exp["removed_paths"]).as_slice(),
+            normalize_uri(to_vec(&exp["removed_paths"])).as_slice(),
             "case {id}: removed_paths"
         );
         assert_eq!(
             diff.modified_paths(),
-            to_vec(&exp["modified_paths"]).as_slice(),
+            normalize_uri(to_vec(&exp["modified_paths"])).as_slice(),
             "case {id}: modified_paths"
         );
 
@@ -213,7 +245,7 @@ fn diff_fixtures_match_php() {
             diff.modified_diff()
                 .iter()
                 .map(|m| {
-                    serde_json::json!({
+                    json!({
                         "path": m.path,
                         "original": m.original,
                         "new": m.new,
@@ -230,7 +262,6 @@ fn diff_fixtures_match_php() {
             "case {id}: rearranged value"
         );
 
-        // Verify exact key order preservation when not a sparse PHP array.
         if expected_rearranged == exp["rearranged"] {
             let actual_rearranged_json =
                 serde_json::to_string(diff.rearranged()).expect("serialize rearranged");
@@ -241,14 +272,38 @@ fn diff_fixtures_match_php() {
             );
         }
 
+        // Compare patch (normalizing PHP `+` -> `%20` for URI fragment paths)
         let actual_patch = diff.patch().map(JsonPatch::export).unwrap_or(Value::Null);
-        assert_eq!(actual_patch, exp["patch"], "case {id}: patch");
-        let expected_merge_patch = normalize_php_rearranged(new, &exp["merge_patch"]);
-        assert_eq!(
-            opt_val(diff.merge_patch()),
-            expected_merge_patch,
-            "case {id}: merge_patch"
-        );
+        let expected_patch = if options.contains(DiffOptions::JSON_URI_FRAGMENT_ID) {
+            let s = serde_json::to_string(&exp["patch"]).expect("ser");
+            serde_json::from_str(&s.replace('+', "%20")).expect("de")
+        } else {
+            exp["patch"].clone()
+        };
+        assert_eq!(actual_patch, expected_patch, "case {id}: patch");
+
+        // 3. SKIP_JSON_MERGE_PATCH returns None (not PHP's `{}` fallback); STOP_ON_DIFF returns None;
+        //    unchanged non-object root returns `new` so RFC 7396 round-trip preserves arrays/scalars.
+        if options.contains(DiffOptions::SKIP_JSON_MERGE_PATCH) || options.contains(DiffOptions::STOP_ON_DIFF)
+        {
+            assert!(
+                diff.merge_patch().is_none(),
+                "case {id}: merge_patch should be None"
+            );
+        } else if diff.diff_cnt() == 0 && !new.is_object() {
+            assert_eq!(
+                diff.merge_patch(),
+                Some(new),
+                "case {id}: unchanged non-object merge_patch preserves value"
+            );
+        } else {
+            let expected_merge_patch = normalize_php_rearranged(new, &exp["merge_patch"]);
+            assert_eq!(
+                opt_val(diff.merge_patch()),
+                expected_merge_patch,
+                "case {id}: merge_patch"
+            );
+        }
 
         if let Some(expected_applied) = exp.get("patch_applied") {
             let patch = diff.patch().expect("patch should be present");
@@ -295,6 +350,12 @@ fn run_patch_suite(filename: &str) {
                             assert!(expect_ok, "case {id}: expected error, got Ok");
                             assert_eq!(doc, exp["doc"], "case {id}: patched doc");
                             assert_eq!(patch.export(), exp["exported"], "case {id}: exported patch");
+                            // Verify direct serde::Serialize matches export().
+                            assert_eq!(
+                                serde_json::to_value(&patch).expect("serialize JsonPatch"),
+                                exp["exported"],
+                                "case {id}: serde Serialize output"
+                            );
                         }
                         Err(err) => {
                             assert!(!expect_ok, "case {id}: unexpected apply error: {err}");
@@ -312,12 +373,6 @@ fn run_patch_suite(filename: &str) {
                                     assert_eq!(*op_index, ei as usize, "case {id}: error op_index");
                                 }
                             }
-                            if let Error::TestFailed { actual, .. } = &err
-                                && let Some(exp_actual) = exp["error"].get("actual")
-                            {
-                                assert_eq!(actual.as_ref(), exp_actual, "case {id}: test actual value");
-                            }
-                            // Atomicity check: original doc must remain untouched on error.
                             assert_eq!(
                                 &doc, doc_in,
                                 "case {id}: doc must remain unmodified on stop_on_error failure"
@@ -410,8 +465,24 @@ fn pointer_fixtures_match_php() {
             "escape_segment" => {
                 let key = case["key"].as_str().expect("key");
                 let uri = case["uri_fragment"].as_bool().expect("uri_fragment");
-                let actual = JsonPointer::escape_segment(key, uri);
-                assert_eq!(actual, exp["result"].as_str().expect("result"), "case {id}");
+                let php_expected = exp["result"].as_str().expect("result");
+                // Verify PHP-compatible form encoding matches PHP verbatim.
+                assert_eq!(
+                    JsonPointer::escape_segment_php_compat(key, uri),
+                    php_expected,
+                    "case {id}: php compat"
+                );
+                // Verify default RFC 6901 §6 encoding uses `%20` for space.
+                let rfc_expected = if uri {
+                    php_expected.replace('+', "%20")
+                } else {
+                    php_expected.to_owned()
+                };
+                assert_eq!(
+                    JsonPointer::escape_segment(key, uri),
+                    rfc_expected,
+                    "case {id}: rfc6901"
+                );
             }
             "build_path" => {
                 let segments: Vec<String> = case["segments"]
@@ -499,24 +570,39 @@ fn pointer_fixtures_match_php() {
 }
 
 #[test]
-fn patch_builder_op_and_json_str_roundtrip() {
-    use laravel_rust_json_diff_core::{Limits, PatchOp};
-    use serde_json::json;
-
+fn patch_builder_op_serialize_and_flags() {
     let mut patch = JsonPatch::new();
+    let test_op = PatchOp::test("/a", json!(1));
+    assert_eq!(test_op.op_name(), "test");
+    assert_eq!(test_op.path(), "/a");
+    assert_eq!(test_op.value(), Some(&json!(1)));
+    assert_eq!(test_op.from_path(), None);
+
+    let copy_op = PatchOp::copy("/b/0", "/c");
+    assert_eq!(copy_op.op_name(), "copy");
+    assert_eq!(copy_op.from_path(), Some("/b/0"));
+    assert_eq!(copy_op.value(), None);
+
     patch
-        .op(PatchOp::test("/a", json!(1)))
+        .set_flags(PatchFlags::STRICT_MODE)
+        .op(test_op)
         .op(PatchOp::replace("/a", json!(2)))
         .op(PatchOp::add("/b", json!([10, 20])))
-        .op(PatchOp::copy("/b/0", "/c"))
+        .op(copy_op)
         .op(PatchOp::r#move("/b/1", "/d"))
         .op(PatchOp::remove("/b"));
 
-    let exported = patch.export();
-    let json_text = serde_json::to_string(&exported).expect("serialize patch");
+    assert_eq!(patch.flags(), PatchFlags::STRICT_MODE);
+    assert_eq!(patch.len(), 6);
+
+    // Directly test serde::Serialize (not only export()).
+    let serialized = serde_json::to_value(&patch).expect("serialize patch via Serialize");
+    assert_eq!(serialized, patch.export());
+
+    let json_text = serde_json::to_string(&patch).expect("serialize patch to string");
     let reimported = JsonPatch::from_json_str_with_limits(&json_text, &Limits::default())
         .expect("import patch from json str");
-    assert_eq!(reimported.len(), 6);
+    assert_eq!(reimported.operations(), patch.operations());
 
     let mut doc = json!({"a": 1});
     reimported.apply(&mut doc).expect("apply built patch");
@@ -524,9 +610,73 @@ fn patch_builder_op_and_json_str_roundtrip() {
 }
 
 #[test]
-fn tolerate_associative_arrays_flags_are_accepted_noops() {
-    use serde_json::json;
+fn error_metadata_accessors_and_pointer_flags_work() {
+    // MissingField metadata
+    let err = JsonPatch::import(&json!([{"path": "/a"}])).expect_err("missing op");
+    assert!(matches!(
+        err,
+        Error::MissingField {
+            field: "op",
+            op_index: 0
+        }
+    ));
 
+    // InvalidFieldType metadata
+    let err = JsonPatch::import(&json!([{"op": 123, "path": "/a"}])).expect_err("bad type");
+    assert!(matches!(
+        err,
+        Error::InvalidFieldType {
+            field: "op",
+            expected_type: "string",
+            op_index: 0
+        }
+    ));
+
+    // Path metadata on `from`
+    let mut patch = JsonPatch::new();
+    patch.op(PatchOp::copy("/missing", "/dst"));
+    let mut doc = json!({});
+    let err = patch.apply(&mut doc).expect_err("missing from");
+    assert!(matches!(
+        err,
+        Error::Path {
+            op: "copy",
+            field: PathField::From,
+            op_index: 0,
+            ..
+        }
+    ));
+
+    // PointerFlags STRICT_MODE + SKIP_IF_ISSET + RECURSIVE_KEY_CREATION + TOLERATE_ASSOCIATIVE_ARRAYS
+    let mut empty_arr = json!([]);
+    assert!(matches!(
+        JsonPointer::add(&mut empty_arr, &["key"], json!(1), PointerFlags::STRICT_MODE),
+        Err(JsonPointerError::InvalidArrayIndex { .. })
+    ));
+
+    let mut target = json!({"k": "keep"});
+    JsonPointer::add(
+        &mut target,
+        &["k"],
+        json!("overwrite"),
+        PointerFlags::SKIP_IF_ISSET | PointerFlags::TOLERATE_ASSOCIATIVE_ARRAYS,
+    )
+    .expect("skip_if_isset");
+    assert_eq!(target["k"], json!("keep"));
+
+    let mut nested = json!({});
+    JsonPointer::add(
+        &mut nested,
+        &["a", "b"],
+        json!(true),
+        PointerFlags::RECURSIVE_KEY_CREATION,
+    )
+    .expect("recursive_key_creation");
+    assert_eq!(nested, json!({"a": {"b": true}}));
+}
+
+#[test]
+fn tolerate_associative_arrays_flags_are_accepted_noops() {
     let a = json!({"x": 1});
     let b = json!({"x": 2});
     let diff = JsonDiff::new(&a, &b, DiffOptions::TOLERATE_ASSOCIATIVE_ARRAYS)
@@ -558,6 +708,7 @@ fn hash_and_value_replace_fixtures_match_php() {
                 let options = parse_diff_options(&case["options"]);
                 let path = case["path"].as_str().expect("path");
                 let hasher = JsonHash::new(options);
+                assert_eq!(hasher.options(), options, "case {id}: hasher options");
                 let raw = hasher
                     .xor_hash(&case["data"], path)
                     .unwrap_or_else(|e| panic!("case {id}: xor_hash failed: {e}"));
@@ -577,7 +728,6 @@ fn hash_and_value_replace_fixtures_match_php() {
                 let replace = case["replace"].clone();
                 let mut replacer = match case["path_filter"].as_str() {
                     Some(pcre) => {
-                        // Strip PHP PCRE delimiters (e.g. `~.*/data/.*~` -> `.*/data/.*`).
                         let inner = pcre
                             .strip_prefix('~')
                             .and_then(|s| s.strip_suffix('~'))

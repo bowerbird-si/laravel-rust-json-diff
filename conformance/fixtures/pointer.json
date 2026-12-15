@@ -320,6 +320,131 @@
             }
         },
         {
+            "id": "pointer-rfc6901-s5-caret-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/e^f",
+            "expected": {
+                "ok": true,
+                "value": 3
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-pipe-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/g|h",
+            "expected": {
+                "ok": true,
+                "value": 4
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-backslash-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/i\\j",
+            "expected": {
+                "ok": true,
+                "value": 5
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-quote-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/k\"l",
+            "expected": {
+                "ok": true,
+                "value": 6
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-space-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/ ",
+            "expected": {
+                "ok": true,
+                "value": 7
+            }
+        },
+        {
             "id": "pointer-rfc6901-s5-space-and-tilde",
             "op": "get",
             "rfc_ref": "RFC 6901 Section 5",
@@ -342,6 +467,148 @@
             "expected": {
                 "ok": true,
                 "value": 8
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-root",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#",
+            "expected": {
+                "ok": true,
+                "value": {
+                    "foo": [
+                        "bar",
+                        "baz"
+                    ],
+                    "": 0,
+                    "a/b": 1,
+                    "c%d": 2,
+                    "e^f": 3,
+                    "g|h": 4,
+                    "i\\j": 5,
+                    "k\"l": 6,
+                    " ": 7,
+                    "m~n": 8
+                }
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-foo",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/foo",
+            "expected": {
+                "ok": true,
+                "value": [
+                    "bar",
+                    "baz"
+                ]
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-foo-0",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/foo/0",
+            "expected": {
+                "ok": true,
+                "value": "bar"
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-empty-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/",
+            "expected": {
+                "ok": true,
+                "value": 0
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-slash-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/a~1b",
+            "expected": {
+                "ok": true,
+                "value": 1
             }
         },
         {
@@ -370,6 +637,106 @@
             }
         },
         {
+            "id": "pointer-rfc6901-s6-uri-caret-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/e%5Ef",
+            "expected": {
+                "ok": true,
+                "value": 3
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-pipe-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/g%7Ch",
+            "expected": {
+                "ok": true,
+                "value": 4
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-backslash-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/i%5Cj",
+            "expected": {
+                "ok": true,
+                "value": 5
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-quote-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/k%22l",
+            "expected": {
+                "ok": true,
+                "value": 6
+            }
+        },
+        {
             "id": "pointer-rfc6901-s6-uri-space-key",
             "op": "get",
             "rfc_ref": "RFC 6901 Section 6",
@@ -392,6 +759,31 @@
             "expected": {
                 "ok": true,
                 "value": 7
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-tilde-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/m~0n",
+            "expected": {
+                "ok": true,
+                "value": 8
             }
         },
         {

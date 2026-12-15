@@ -17,9 +17,10 @@ mod service;
 pub use config::{ConfigError, JsonDiffConfig};
 pub use laravel_rust_json_diff_core::{
     DEFAULT_MAX_DEPTH, DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_NODES, DEFAULT_MAX_PATCH_OPS,
-    DEFAULT_MAX_POINTER_SEGMENTS, DEFAULT_MAX_REGEX_SIZE, DiffOptions, Error, JsonDiff, JsonHash,
-    JsonMergePatch, JsonPatch, JsonPointer, JsonPointerError, JsonValueReplace, LimitError, Limits,
-    ModifiedPathDiff, PatchFlags, PatchOp, PathField, PointerFlags, ValueMetrics,
+    DEFAULT_MAX_POINTER_SEGMENTS, DEFAULT_MAX_REGEX_SIZE, DEFAULT_MAX_WORK_STEPS, DiffOptions, Error,
+    HARD_MAX_DEPTH, JsonDiff, JsonHash, JsonMergePatch, JsonPatch, JsonPointer, JsonPointerError,
+    JsonValueReplace, LimitError, Limits, ModifiedPathDiff, PatchFlags, PatchOp, PathField, PointerFlags,
+    ValueMetrics,
 };
 pub use provider::JsonDiffServiceProvider;
 pub use service::JsonDiffService;

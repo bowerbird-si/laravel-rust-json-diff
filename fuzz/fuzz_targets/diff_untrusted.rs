@@ -11,11 +11,12 @@ fuzz_target!(|data: &[u8]| {
     let rest = &data[1..];
 
     let limits = Limits::default()
-        .with_max_depth(32)
+        .with_max_depth(24)
         .with_max_document_bytes(64 * 1024)
         .with_max_nodes(2_000)
         .with_max_patch_ops(512)
-        .with_max_pointer_segments(32);
+        .with_max_pointer_segments(32)
+        .with_max_work_steps(50_000);
 
     let (orig_bytes, new_bytes) = match rest.iter().position(|&b| b == 0) {
         Some(idx) => (&rest[..idx], &rest[idx + 1..]),
@@ -47,9 +48,13 @@ fuzz_target!(|data: &[u8]| {
     }
 
     if let Ok(diff) = JsonDiff::with_limits::<&str>(&orig, &new_val, opts, &[], &limits) {
-        if let Some(patch) = diff.patch() {
+        if !opts.contains(DiffOptions::STOP_ON_DIFF)
+            && let Some(patch) = diff.patch()
+        {
             let mut copy = orig.clone();
-            let _ = patch.apply_with_limits(&mut copy, &limits);
+            if patch.apply_with_limits(&mut copy, &limits).is_ok() {
+                assert_eq!(&copy, diff.rearranged());
+            }
         }
     }
 

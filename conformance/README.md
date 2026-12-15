@@ -25,11 +25,11 @@ JSON files listed in `conformance/fixtures/manifest.json` (`case_count`).
 ## Standard vector provenance
 
 - **RFC 6902** ("JavaScript Object Notation (JSON) Patch", P. Bryan & M. Nottingham, IETF, April 2013, <https://www.rfc-editor.org/rfc/rfc6902>):
-  Appendix A examples A.1–A.12, A.14–A.16 and Section 4.1 missing-object error example (A.13 tests duplicate `"op"` members in a JSON object, which is a JSON parser syntax error rather than a decoded operation structure).
+  Appendix A examples A.1–A.12, A.14–A.16 and Section 4.1 missing-object error example (Appendix A.13 rejects an operation object containing duplicate `"op"` members at the JSON Patch level; standard JSON decoders such as PHP's `json_decode` and `serde_json` apply last-key-wins object decoding before patch import inspects the decoded structure).
 - **RFC 7396** ("JSON Merge Patch", P. Hoffman & J. Snell, IETF, October 2014, <https://www.rfc-editor.org/rfc/rfc7396>):
   Section 3 example document and all 15 Appendix A test cases.
 - **RFC 6901** ("JavaScript Object Notation (JSON) Pointer", P. Bryan, K. Zyp & M. Nottingham, IETF, April 2013, <https://www.rfc-editor.org/rfc/rfc6901>):
-  Section 5 JSON string representation examples and Section 6 URI fragment identifier representation examples.
+  All 12 Section 5 JSON string representation examples and all 12 Section 6 URI fragment identifier representation examples.
 
 ## Regenerating
 
