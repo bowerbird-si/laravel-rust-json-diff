@@ -1,0 +1,111 @@
+tagline = "Rust port of swaggest/json-diff: JSON diff, rearrange, RFC 6902 patch, RFC 7396 merge patch, and RFC 6901 pointer."
+lead = "Compares JSON documents with key-order preservation and array rearrangement, generates and applies RFC 6902 JSON Patch and RFC 7396 JSON Merge Patch payloads, evaluates RFC 6901 JSON Pointers, and enforces depth, size, node, and op-count limits for untrusted inputs. Verified against 133 PHP parity fixtures including RFC 6902, RFC 7396, and RFC 6901 example vectors."
+install = "cargo add --git https://github.com/bowerbird-si/laravel-rust-json-diff laravel-rust-json-diff"
+
+[[feature]]
+title = "Key-order rearrangement"
+text = "Normalizes new JSON documents to preserve original object key order and rearranges arrays by unique object keys or structural equality."
+
+[[feature]]
+title = "RFC 6902 JSON Patch"
+text = "Imports, exports, builds, and atomically applies add, remove, replace, move, copy, and test operations with typed path and test errors."
+
+[[feature]]
+title = "RFC 7396 JSON Merge Patch"
+text = "Generates and applies RFC 7396 merge patches with round-trip parity across all 15 Appendix A test cases and the Section 3 example."
+
+[[feature]]
+title = "RFC 6901 JSON Pointer"
+text = "Escapes, builds, splits, reads, inserts, and removes values in both JSON string (/a~1b) and URI fragment (#/c%25d) representations."
+
+[[feature]]
+title = "Bounded untrusted inputs"
+text = "Enforces configurable depth, document byte size, node count, patch op count, pointer segment, and linear-time regex limits."
+
+[[feature]]
+title = "Framework-free core crate"
+text = "Use laravel-rust-json-diff-core standalone in any Rust binary or service, or wire JsonDiffServiceProvider into Laravel for Rust 0.3."
+
+[[example]]
+title = "Diff, rearrange, and apply RFC 6902 patch"
+text = "Rearrange arrays by unique field, inspect changed paths, and apply the generated patch atomically."
+lang = "rust"
+code = """
+use laravel_rust_json_diff::{DiffOptions, Error, JsonDiff};
+use serde_json::json;
+
+fn diff_and_patch() -> Result<(), Error> {
+    let original = json!([
+        {"sku": "A1", "qty": 2},
+        {"sku": "B2", "qty": 1}
+    ]);
+    let updated = json!([
+        {"sku": "B2", "qty": 3},
+        {"sku": "A1", "qty": 2}
+    ]);
+
+    let diff = JsonDiff::new(&original, &updated, DiffOptions::REARRANGE_ARRAYS)?;
+    assert_eq!(diff.modified_paths(), ["/1/qty"]);
+
+    let mut target = original.clone();
+    if let Some(patch) = diff.patch() {
+        patch.apply(&mut target)?;
+    }
+    assert_eq!(&target, diff.rearranged());
+    Ok(())
+}
+"""
+
+[[example]]
+title = "Apply an RFC 7396 JSON Merge Patch"
+text = "Update nested fields and delete keys mapped to null while preserving untouched members."
+lang = "rust"
+code = """
+use laravel_rust_json_diff::{Error, JsonMergePatch};
+use serde_json::json;
+
+fn apply_merge_patch() -> Result<(), Error> {
+    let mut doc = json!({
+        "title": "Goodbye!",
+        "author": {"givenName": "Jane", "familyName": "Placeholder"},
+        "tags": ["example", "sample"]
+    });
+    let patch = json!({
+        "title": "Hello!",
+        "author": {"familyName": null},
+        "tags": ["example"]
+    });
+
+    JsonMergePatch::apply(&mut doc, &patch)?;
+    assert_eq!(doc["title"], json!("Hello!"));
+    assert!(doc["author"].get("familyName").is_none());
+    Ok(())
+}
+"""
+
+[[example]]
+title = "Wire JsonDiffServiceProvider in Laravel for Rust"
+text = "Load JSON_DIFF_* environment limits and resolve JsonDiffService from the container."
+lang = "rust"
+code = """
+use laravel::Application;
+use laravel_rust_json_diff::{JsonDiffService, JsonDiffServiceProvider};
+use serde_json::json;
+
+async fn diff_in_laravel() -> laravel::Result<usize> {
+    let app = Application::configure()
+        .with_env("APP_ENV", "testing")
+        .with_env("JSON_DIFF_REARRANGE_ARRAYS", "true")
+        .with_providers(|providers| {
+            providers.add(JsonDiffServiceProvider::new());
+        })
+        .create();
+    app.boot().await?;
+
+    let service = app.resolve::<JsonDiffService>().await;
+    let diff = service
+        .diff(&json!({"a": 1}), &json!({"a": 2}))
+        .map_err(|err| laravel::abort_with(422, err.to_string()))?;
+    Ok(diff.diff_cnt())
+}
+"""

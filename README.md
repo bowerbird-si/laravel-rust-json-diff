@@ -6,23 +6,59 @@
 
 Rust port of [`swaggest/json-diff`](https://github.com/swaggest/json-diff): JSON diff, rearrange, RFC 6902 patch, RFC 7396 merge patch, and RFC 6901 pointer.
 
-It aims to produce the same output as the PHP package on Laravel for Rust, and is tested against fixtures
-that PHP itself generates.
-
-**Status:** in development, not released yet.
+It compares JSON documents while preserving key order, rearranges arrays to minimize diffs, generates and applies RFC 6902 JSON Patch and RFC 7396 JSON Merge Patch payloads, evaluates RFC 6901 JSON Pointers, computes `JsonHash` structural hashes, and performs recursive value replacement with configurable depth, size, node, and operation limits.
 
 ## Quick start
 
 ```toml
 [dependencies]
 laravel-rust-json-diff = { git = "https://github.com/bowerbird-si/laravel-rust-json-diff" }
+serde_json = { version = "1", features = ["preserve_order"] }
 ```
 
 ```rust
-//! Quick start: the README shows this program, and CI builds and runs it.
+use laravel_rust_json_diff::{DiffOptions, Error, JsonDiff, JsonMergePatch};
+use serde_json::json;
 
-fn main() {
-    println!("laravel-rust-json-diff {}", laravel_rust_json_diff::version());
+fn main() -> Result<(), Error> {
+    let original = json!({
+        "name": "order-100",
+        "items": [
+            {"sku": "A1", "qty": 2},
+            {"sku": "B2", "qty": 1}
+        ],
+        "draft": true
+    });
+
+    let updated = json!({
+        "currency": "EUR",
+        "items": [
+            {"sku": "B2", "qty": 3},
+            {"sku": "A1", "qty": 2}
+        ],
+        "name": "order-100"
+    });
+
+    let diff = JsonDiff::new(&original, &updated, DiffOptions::REARRANGE_ARRAYS)?;
+    assert_eq!(diff.diff_cnt(), 3);
+
+    let mut patched = original.clone();
+    if let Some(patch) = diff.patch() {
+        patch.apply(&mut patched)?;
+    }
+    assert_eq!(&patched, diff.rearranged());
+
+    let mut merged = original.clone();
+    if let Some(merge_patch) = diff.merge_patch() {
+        JsonMergePatch::apply(&mut merged, merge_patch)?;
+    }
+    assert_eq!(&merged, diff.rearranged());
+
+    println!("Diff count: {}", diff.diff_cnt());
+    if let Some(patch) = diff.patch() {
+        println!("RFC 6902 patch: {}", patch.export());
+    }
+    Ok(())
 }
 ```
 
@@ -45,11 +81,17 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
-None yet. Every deliberate difference is listed here, with its reason.
+- **`JsonDiff::TOLERATE_ASSOCIATIVE_ARRAYS` and `JsonPatch::TOLERATE_ASSOCIATIVE_ARRAYS`:** Rust's `serde_json::Value` distinguishes JSON objects from arrays at the type level, so PHP associative-array coercion does not apply. Both constants are accepted as no-ops.
+- **Arbitrary PHP class instances in `JsonPointer`:** Rust operates on `serde_json::Value` rather than PHP objects with `__get`/`__set`/`__isset`/`__unset` magic methods. Serialize custom structs with `serde_json::to_value` first.
+- **Atomic `JsonPatch::apply`:** On error in stop-on-error mode, Rust leaves the caller's document untouched per RFC 6902 Section 5 rather than leaving earlier operations applied.
+- **Bounded untrusted inputs:** All entry points enforce default [`Limits`](docs/configuration.md#core-limits-builder) (depth 64, 4 MiB document bytes, 100,000 nodes, 10,000 patch ops, 64 pointer segments, 64 KiB regex size).
+- **Dense arrays after `REARRANGE_ARRAYS` removal:** When `REARRANGE_ARRAYS` removes earlier array elements, Rust always returns a dense JSON array in `rearranged()` and `merge_patch()` rather than PHP's sparse integer-keyed object representation.
+- **RFC 7396 non-object target with `{}` or null-only patch:** `JsonMergePatch::apply([1, 2], {})` and `JsonMergePatch::apply([1, 2], {"a": null})` produce `{}` per RFC 7396 Section 2.
+- **Regex syntax in `JsonValueReplace`:** Path filters take standard Rust regular expressions (for example `".*/data/.*"`) rather than PHP PCRE-delimited strings (`"~.*/data/.*~"`).
 
 ## Installation and configuration
 
-See the [guide](https://github.com/bowerbird-si/laravel-rust-json-diff/blob/main/docs/index.md).
+Use `laravel-rust-json-diff` with `JsonDiffServiceProvider` in Laravel for Rust 0.3, or `laravel-rust-json-diff-core` standalone without the framework. Configure default options and resource limits via `JSON_DIFF_*` environment variables or `Limits`. See the [getting started guide](docs/getting-started.md) and [configuration reference](docs/configuration.md).
 
 ## Compatibility
 
@@ -61,7 +103,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-json-diff/blob/main
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-25 tests · 133 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
+34 tests · 133 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
@@ -79,7 +121,7 @@ sure, open an issue first.
 
 ## Credits
 
-Based on [swaggest/json-diff](https://github.com/swaggest/json-diff). Its licence notice is in [NOTICE](NOTICE).
+Based on [`swaggest/json-diff`](https://github.com/swaggest/json-diff) (MIT). Its licence notice is in [NOTICE](NOTICE). Standard test vectors are derived from [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902), [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396), and [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901), with provenance recorded in `conformance/README.md` and `conformance/fixtures/manifest.json`.
 
 ## Status and licence
 
