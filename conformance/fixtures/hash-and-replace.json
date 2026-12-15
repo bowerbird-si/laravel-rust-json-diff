@@ -1,0 +1,319 @@
+{
+    "suite": "hash-and-replace",
+    "description": "JsonHash::xorHash exact byte outputs and JsonValueReplace::process with and without path regex filters.",
+    "cases": [
+        {
+            "id": "hash-default-array-order-sensitive-a",
+            "op": "xor_hash",
+            "data": {
+                "data": [
+                    {
+                        "A": 1
+                    },
+                    {
+                        "B": 2
+                    }
+                ]
+            },
+            "options": [],
+            "path": "",
+            "expected": {
+                "hex": "0f44415441ad575f187d1ddee8a17d00d7694006fc0e4f30fa48326535cad9327aa7e7832e",
+                "len": 37
+            }
+        },
+        {
+            "id": "hash-default-array-order-sensitive-b",
+            "op": "xor_hash",
+            "data": {
+                "data": [
+                    {
+                        "B": 2
+                    },
+                    {
+                        "A": 1
+                    }
+                ]
+            },
+            "options": [],
+            "path": "",
+            "expected": {
+                "hex": "0f44415441ad575f187d1ddee8a17d00d7694006fcd475a8b79f47765c06c42a5462f9ad91",
+                "len": 37
+            }
+        },
+        {
+            "id": "hash-rearrange-array-order-insensitive-a",
+            "op": "xor_hash",
+            "data": {
+                "data": [
+                    {
+                        "A1": 1
+                    },
+                    {
+                        "B1": 2
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "path": "",
+            "expected": {
+                "hex": "0f44415441ad575f187d1ddee8a17d00d7694006fc000000000000000000000001000300eea312835898f14dd06debeda0a4a2d90000000000000100030003",
+                "len": 63
+            }
+        },
+        {
+            "id": "hash-rearrange-array-order-insensitive-b",
+            "op": "xor_hash",
+            "data": {
+                "data": [
+                    {
+                        "B1": 2
+                    },
+                    {
+                        "A1": 1
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "path": "",
+            "expected": {
+                "hex": "0f44415441ad575f187d1ddee8a17d00d7694006fc000000000000000000000001000300eea312835898f14dd06debeda0a4a2d90000000000000100030003",
+                "len": 63
+            }
+        },
+        {
+            "id": "hash-rearrange-different-values",
+            "op": "xor_hash",
+            "data": {
+                "data": [
+                    {
+                        "B1": 3
+                    },
+                    {
+                        "A1": 2
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "path": "",
+            "expected": {
+                "hex": "0f44415441ad575f187d1ddee8a17d00d7694006fc000000000000000000000001000300eea312835898f14dd06debeda0a4a2d90000000000000100030001",
+                "len": 63
+            }
+        },
+        {
+            "id": "hash-scalars-and-prefix-path",
+            "op": "xor_hash",
+            "data": {
+                "s": "hello",
+                "i": 42,
+                "b_true": true,
+                "b_false": false,
+                "n": null
+            },
+            "options": [],
+            "path": "/root",
+            "expected": {
+                "hex": "0f524f4f540f54de2269c44b00edc6ffe14906dc5236a2a9775248186429",
+                "len": 30
+            }
+        },
+        {
+            "id": "hash-uri-fragment-escaping",
+            "op": "xor_hash",
+            "data": {
+                "a/b": 1,
+                "c%d": 2
+            },
+            "options": [
+                "json_uri_fragment_id"
+            ],
+            "path": "#",
+            "expected": {
+                "hex": "2020227b2377e3b520442a30a2d5c108284d157526e11e2c6e3d3470246432",
+                "len": 31
+            }
+        },
+        {
+            "id": "value-replace-object-unordered-match",
+            "op": "value_replace",
+            "data": {
+                "data": [
+                    {
+                        "a": "b",
+                        "c": "d"
+                    },
+                    {
+                        "c": "d",
+                        "a": "b"
+                    },
+                    {
+                        "c": "d"
+                    }
+                ],
+                "o": {
+                    "a": "b",
+                    "c": "d"
+                }
+            },
+            "search": {
+                "a": "b",
+                "c": "d"
+            },
+            "replace": {
+                "a": "b",
+                "c": "d",
+                "e": "f"
+            },
+            "path_filter": null,
+            "expected": {
+                "result": {
+                    "data": [
+                        {
+                            "a": "b",
+                            "c": "d",
+                            "e": "f"
+                        },
+                        {
+                            "a": "b",
+                            "c": "d",
+                            "e": "f"
+                        },
+                        {
+                            "c": "d"
+                        }
+                    ],
+                    "o": {
+                        "a": "b",
+                        "c": "d",
+                        "e": "f"
+                    }
+                },
+                "affected_paths": [
+                    "/data/0",
+                    "/data/1",
+                    "/o"
+                ]
+            }
+        },
+        {
+            "id": "value-replace-with-path-filter",
+            "op": "value_replace",
+            "data": {
+                "data": [
+                    {
+                        "a": "b",
+                        "c": "d"
+                    },
+                    {
+                        "c": "d",
+                        "a": "b"
+                    },
+                    {
+                        "c": "d"
+                    }
+                ],
+                "o": {
+                    "a": "b",
+                    "c": "d"
+                }
+            },
+            "search": {
+                "a": "b",
+                "c": "d"
+            },
+            "replace": {
+                "a": "b",
+                "c": "d",
+                "e": "f"
+            },
+            "path_filter": "~.*/data/.*~",
+            "expected": {
+                "result": {
+                    "data": [
+                        {
+                            "a": "b",
+                            "c": "d",
+                            "e": "f"
+                        },
+                        {
+                            "a": "b",
+                            "c": "d",
+                            "e": "f"
+                        },
+                        {
+                            "c": "d"
+                        }
+                    ],
+                    "o": {
+                        "a": "b",
+                        "c": "d"
+                    }
+                },
+                "affected_paths": [
+                    "/data/0",
+                    "/data/1"
+                ]
+            }
+        },
+        {
+            "id": "value-replace-scalar",
+            "op": "value_replace",
+            "data": {
+                "data": [
+                    {
+                        "a": "b",
+                        "c": "d"
+                    },
+                    {
+                        "c": "d",
+                        "a": "b"
+                    },
+                    {
+                        "c": "d"
+                    }
+                ],
+                "o": {
+                    "a": "b",
+                    "c": "d"
+                }
+            },
+            "search": "b",
+            "replace": "B",
+            "path_filter": null,
+            "expected": {
+                "result": {
+                    "data": [
+                        {
+                            "a": "B",
+                            "c": "d"
+                        },
+                        {
+                            "c": "d",
+                            "a": "B"
+                        },
+                        {
+                            "c": "d"
+                        }
+                    ],
+                    "o": {
+                        "a": "B",
+                        "c": "d"
+                    }
+                },
+                "affected_paths": [
+                    "/data/0/a",
+                    "/data/1/a",
+                    "/o/a"
+                ]
+            }
+        }
+    ]
+}

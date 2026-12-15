@@ -1,0 +1,2650 @@
+{
+    "suite": "diff",
+    "description": "JsonDiff core diffing, key-order rearrangement, array rearrangement, option flags, skip paths, and partial diff collection.",
+    "cases": [
+        {
+            "id": "diff-identical-object",
+            "original": {
+                "a": 1,
+                "b": "two",
+                "c": [
+                    true,
+                    null,
+                    3
+                ]
+            },
+            "new": {
+                "c": [
+                    true,
+                    null,
+                    3
+                ],
+                "a": 1,
+                "b": "two"
+            },
+            "options": [],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 0,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [],
+                "added": null,
+                "removed": null,
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "a": 1,
+                    "b": "two",
+                    "c": [
+                        true,
+                        null,
+                        3
+                    ]
+                },
+                "rearranged_json": "{\"a\":1,\"b\":\"two\",\"c\":[true,null,3]}",
+                "patch": [],
+                "merge_patch": {},
+                "patch_applied": {
+                    "a": 1,
+                    "b": "two",
+                    "c": [
+                        true,
+                        null,
+                        3
+                    ]
+                }
+            }
+        },
+        {
+            "id": "diff-basic-add-remove-modify",
+            "original": {
+                "root": {
+                    "a": 1,
+                    "b": 2
+                }
+            },
+            "new": {
+                "root": {
+                    "b": 3,
+                    "c": 4
+                }
+            },
+            "options": [],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 3,
+                "added_cnt": 1,
+                "removed_cnt": 1,
+                "modified_cnt": 1,
+                "added_paths": [
+                    "/root/c"
+                ],
+                "removed_paths": [
+                    "/root/a"
+                ],
+                "modified_paths": [
+                    "/root/b"
+                ],
+                "added": {
+                    "root": {
+                        "c": 4
+                    }
+                },
+                "removed": {
+                    "root": {
+                        "a": 1
+                    }
+                },
+                "modified_original": {
+                    "root": {
+                        "b": 2
+                    }
+                },
+                "modified_new": {
+                    "root": {
+                        "b": 3
+                    }
+                },
+                "modified_diff": [],
+                "rearranged": {
+                    "root": {
+                        "b": 3,
+                        "c": 4
+                    }
+                },
+                "rearranged_json": "{\"root\":{\"b\":3,\"c\":4}}",
+                "patch": [
+                    {
+                        "op": "remove",
+                        "path": "/root/a"
+                    },
+                    {
+                        "op": "test",
+                        "path": "/root/b",
+                        "value": 2
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/root/b",
+                        "value": 3
+                    },
+                    {
+                        "op": "add",
+                        "path": "/root/c",
+                        "value": 4
+                    }
+                ],
+                "merge_patch": {
+                    "root": {
+                        "a": null,
+                        "b": 3,
+                        "c": 4
+                    }
+                },
+                "patch_applied": {
+                    "root": {
+                        "b": 3,
+                        "c": 4
+                    }
+                }
+            }
+        },
+        {
+            "id": "diff-rearrange-keys-and-collect-modified-diff",
+            "original": {
+                "key1": [
+                    4,
+                    1,
+                    2,
+                    3
+                ],
+                "key2": 2,
+                "key3": {
+                    "sub0": 0,
+                    "sub1": "a",
+                    "sub2": "b"
+                },
+                "key4": [
+                    {
+                        "a": 1,
+                        "b": true
+                    },
+                    {
+                        "a": 2,
+                        "b": false
+                    },
+                    {
+                        "a": 3
+                    }
+                ]
+            },
+            "new": {
+                "key5": "wat",
+                "key1": [
+                    5,
+                    1,
+                    2,
+                    3
+                ],
+                "key4": [
+                    {
+                        "c": false,
+                        "a": 2
+                    },
+                    {
+                        "a": 1,
+                        "b": true
+                    },
+                    {
+                        "c": 1,
+                        "a": 3
+                    }
+                ],
+                "key3": {
+                    "sub3": 0,
+                    "sub2": false,
+                    "sub1": "c"
+                }
+            },
+            "options": [
+                "rearrange_arrays",
+                "collect_modified_diff"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 10,
+                "added_cnt": 4,
+                "removed_cnt": 3,
+                "modified_cnt": 3,
+                "added_paths": [
+                    "/key3/sub3",
+                    "/key4/1/c",
+                    "/key4/2/c",
+                    "/key5"
+                ],
+                "removed_paths": [
+                    "/key2",
+                    "/key3/sub0",
+                    "/key4/1/b"
+                ],
+                "modified_paths": [
+                    "/key1/0",
+                    "/key3/sub1",
+                    "/key3/sub2"
+                ],
+                "added": {
+                    "key3": {
+                        "sub3": 0
+                    },
+                    "key4": {
+                        "1": {
+                            "c": false
+                        },
+                        "2": {
+                            "c": 1
+                        }
+                    },
+                    "key5": "wat"
+                },
+                "removed": {
+                    "key2": 2,
+                    "key3": {
+                        "sub0": 0
+                    },
+                    "key4": {
+                        "1": {
+                            "b": false
+                        }
+                    }
+                },
+                "modified_original": {
+                    "key1": [
+                        4
+                    ],
+                    "key3": {
+                        "sub1": "a",
+                        "sub2": "b"
+                    }
+                },
+                "modified_new": {
+                    "key1": [
+                        5
+                    ],
+                    "key3": {
+                        "sub1": "c",
+                        "sub2": false
+                    }
+                },
+                "modified_diff": [
+                    {
+                        "path": "/key1/0",
+                        "original": 4,
+                        "new": 5
+                    },
+                    {
+                        "path": "/key3/sub1",
+                        "original": "a",
+                        "new": "c"
+                    },
+                    {
+                        "path": "/key3/sub2",
+                        "original": "b",
+                        "new": false
+                    }
+                ],
+                "rearranged": {
+                    "key1": [
+                        5,
+                        1,
+                        2,
+                        3
+                    ],
+                    "key3": {
+                        "sub1": "c",
+                        "sub2": false,
+                        "sub3": 0
+                    },
+                    "key4": [
+                        {
+                            "a": 1,
+                            "b": true
+                        },
+                        {
+                            "a": 2,
+                            "c": false
+                        },
+                        {
+                            "a": 3,
+                            "c": 1
+                        }
+                    ],
+                    "key5": "wat"
+                },
+                "rearranged_json": "{\"key1\":[5,1,2,3],\"key3\":{\"sub1\":\"c\",\"sub2\":false,\"sub3\":0},\"key4\":[{\"a\":1,\"b\":true},{\"a\":2,\"c\":false},{\"a\":3,\"c\":1}],\"key5\":\"wat\"}",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "/key1/0",
+                        "value": 4
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/key1/0",
+                        "value": 5
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/key2"
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/key3/sub0"
+                    },
+                    {
+                        "op": "test",
+                        "path": "/key3/sub1",
+                        "value": "a"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/key3/sub1",
+                        "value": "c"
+                    },
+                    {
+                        "op": "test",
+                        "path": "/key3/sub2",
+                        "value": "b"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/key3/sub2",
+                        "value": false
+                    },
+                    {
+                        "op": "add",
+                        "path": "/key3/sub3",
+                        "value": 0
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/key4/1/b"
+                    },
+                    {
+                        "op": "add",
+                        "path": "/key4/1/c",
+                        "value": false
+                    },
+                    {
+                        "op": "add",
+                        "path": "/key4/2/c",
+                        "value": 1
+                    },
+                    {
+                        "op": "add",
+                        "path": "/key5",
+                        "value": "wat"
+                    }
+                ],
+                "merge_patch": {
+                    "key1": [
+                        5,
+                        1,
+                        2,
+                        3
+                    ],
+                    "key2": null,
+                    "key3": {
+                        "sub0": null,
+                        "sub1": "c",
+                        "sub2": false,
+                        "sub3": 0
+                    },
+                    "key4": [
+                        {
+                            "a": 1,
+                            "b": true
+                        },
+                        {
+                            "c": false,
+                            "a": 2
+                        },
+                        {
+                            "c": 1,
+                            "a": 3
+                        }
+                    ],
+                    "key5": "wat"
+                },
+                "patch_applied": {
+                    "key1": [
+                        5,
+                        1,
+                        2,
+                        3
+                    ],
+                    "key3": {
+                        "sub1": "c",
+                        "sub2": false,
+                        "sub3": 0
+                    },
+                    "key4": [
+                        {
+                            "a": 1,
+                            "b": true
+                        },
+                        {
+                            "a": 2,
+                            "c": false
+                        },
+                        {
+                            "a": 3,
+                            "c": 1
+                        }
+                    ],
+                    "key5": "wat"
+                }
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-nested-unique-keys",
+            "original": [
+                {
+                    "a": 1,
+                    "b": true,
+                    "subs": [
+                        {
+                            "s": 1
+                        },
+                        {
+                            "s": 2
+                        },
+                        {
+                            "s": 3
+                        }
+                    ]
+                },
+                {
+                    "a": 2,
+                    "b": false
+                },
+                {
+                    "a": 3
+                }
+            ],
+            "new": [
+                {
+                    "c": false,
+                    "a": 2
+                },
+                {
+                    "a": 1,
+                    "b": true,
+                    "subs": [
+                        {
+                            "s": 3,
+                            "add": true
+                        },
+                        {
+                            "s": 2
+                        },
+                        {
+                            "s": 1
+                        }
+                    ]
+                },
+                {
+                    "c": 1,
+                    "a": 3
+                }
+            ],
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 4,
+                "added_cnt": 3,
+                "removed_cnt": 1,
+                "modified_cnt": 0,
+                "added_paths": [
+                    "/0/subs/2/add",
+                    "/1/c",
+                    "/2/c"
+                ],
+                "removed_paths": [
+                    "/1/b"
+                ],
+                "modified_paths": [],
+                "added": [
+                    {
+                        "subs": {
+                            "2": {
+                                "add": true
+                            }
+                        }
+                    },
+                    {
+                        "c": false
+                    },
+                    {
+                        "c": 1
+                    }
+                ],
+                "removed": {
+                    "1": {
+                        "b": false
+                    }
+                },
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": [
+                    {
+                        "a": 1,
+                        "b": true,
+                        "subs": [
+                            {
+                                "s": 1
+                            },
+                            {
+                                "s": 2
+                            },
+                            {
+                                "s": 3,
+                                "add": true
+                            }
+                        ]
+                    },
+                    {
+                        "a": 2,
+                        "c": false
+                    },
+                    {
+                        "a": 3,
+                        "c": 1
+                    }
+                ],
+                "rearranged_json": "[{\"a\":1,\"b\":true,\"subs\":[{\"s\":1},{\"s\":2},{\"s\":3,\"add\":true}]},{\"a\":2,\"c\":false},{\"a\":3,\"c\":1}]",
+                "patch": [
+                    {
+                        "op": "add",
+                        "path": "/0/subs/2/add",
+                        "value": true
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/1/b"
+                    },
+                    {
+                        "op": "add",
+                        "path": "/1/c",
+                        "value": false
+                    },
+                    {
+                        "op": "add",
+                        "path": "/2/c",
+                        "value": 1
+                    }
+                ],
+                "merge_patch": [
+                    {
+                        "a": 1,
+                        "b": true,
+                        "subs": [
+                            {
+                                "s": 3,
+                                "add": true
+                            },
+                            {
+                                "s": 2
+                            },
+                            {
+                                "s": 1
+                            }
+                        ]
+                    },
+                    {
+                        "c": false,
+                        "a": 2
+                    },
+                    {
+                        "c": 1,
+                        "a": 3
+                    }
+                ],
+                "patch_applied": [
+                    {
+                        "a": 1,
+                        "b": true,
+                        "subs": [
+                            {
+                                "s": 1
+                            },
+                            {
+                                "s": 2
+                            },
+                            {
+                                "s": 3,
+                                "add": true
+                            }
+                        ]
+                    },
+                    {
+                        "a": 2,
+                        "c": false
+                    },
+                    {
+                        "a": 3,
+                        "c": 1
+                    }
+                ]
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-equal-items-no-unique-key",
+            "original": {
+                "data": [
+                    {
+                        "A": 1,
+                        "C": [
+                            1,
+                            2,
+                            3
+                        ]
+                    },
+                    {
+                        "B": 2
+                    }
+                ]
+            },
+            "new": {
+                "data": [
+                    {
+                        "B": 2
+                    },
+                    {
+                        "A": 1,
+                        "C": [
+                            3,
+                            2,
+                            1
+                        ]
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 0,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [],
+                "added": null,
+                "removed": null,
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "data": [
+                        {
+                            "A": 1,
+                            "C": [
+                                1,
+                                2,
+                                3
+                            ]
+                        },
+                        {
+                            "B": 2
+                        }
+                    ]
+                },
+                "rearranged_json": "{\"data\":[{\"A\":1,\"C\":[1,2,3]},{\"B\":2}]}",
+                "patch": [],
+                "merge_patch": {},
+                "patch_applied": {
+                    "data": [
+                        {
+                            "A": 1,
+                            "C": [
+                                1,
+                                2,
+                                3
+                            ]
+                        },
+                        {
+                            "B": 2
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-equal-items-with-diff",
+            "original": {
+                "data": [
+                    {
+                        "A": 1,
+                        "C": [
+                            1,
+                            2,
+                            3,
+                            4
+                        ]
+                    },
+                    {
+                        "B": 2
+                    }
+                ]
+            },
+            "new": {
+                "data": [
+                    {
+                        "B": 2
+                    },
+                    {
+                        "A": 1,
+                        "C": [
+                            5,
+                            3,
+                            2,
+                            1
+                        ]
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 1,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [
+                    "/data/0/C/3"
+                ],
+                "added": null,
+                "removed": null,
+                "modified_original": {
+                    "data": [
+                        {
+                            "C": {
+                                "3": 4
+                            }
+                        }
+                    ]
+                },
+                "modified_new": {
+                    "data": [
+                        {
+                            "C": {
+                                "3": 5
+                            }
+                        }
+                    ]
+                },
+                "modified_diff": [],
+                "rearranged": {
+                    "data": [
+                        {
+                            "A": 1,
+                            "C": [
+                                1,
+                                2,
+                                3,
+                                5
+                            ]
+                        },
+                        {
+                            "B": 2
+                        }
+                    ]
+                },
+                "rearranged_json": "{\"data\":[{\"A\":1,\"C\":[1,2,3,5]},{\"B\":2}]}",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "/data/0/C/3",
+                        "value": 4
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/data/0/C/3",
+                        "value": 5
+                    }
+                ],
+                "merge_patch": {
+                    "data": [
+                        {
+                            "A": 1,
+                            "C": [
+                                5,
+                                3,
+                                2,
+                                1
+                            ]
+                        },
+                        {
+                            "B": 2
+                        }
+                    ]
+                },
+                "patch_applied": {
+                    "data": [
+                        {
+                            "A": 1,
+                            "C": [
+                                1,
+                                2,
+                                3,
+                                5
+                            ]
+                        },
+                        {
+                            "B": 2
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-scalars",
+            "original": [
+                "alpha",
+                "beta",
+                "gamma",
+                "delta"
+            ],
+            "new": [
+                "gamma",
+                "alpha",
+                "delta",
+                "beta"
+            ],
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 0,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [],
+                "added": null,
+                "removed": null,
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": [
+                    "alpha",
+                    "beta",
+                    "gamma",
+                    "delta"
+                ],
+                "rearranged_json": "[\"alpha\",\"beta\",\"gamma\",\"delta\"]",
+                "patch": [],
+                "merge_patch": {},
+                "patch_applied": [
+                    "alpha",
+                    "beta",
+                    "gamma",
+                    "delta"
+                ]
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-nested-object-unique-key",
+            "original": {
+                "items": [
+                    {
+                        "k": {
+                            "a1": 1,
+                            "b1": 1
+                        }
+                    },
+                    {
+                        "k": {
+                            "a2": 2,
+                            "b2": 2
+                        }
+                    }
+                ]
+            },
+            "new": {
+                "items": [
+                    {
+                        "k": {
+                            "a2": 2,
+                            "b2": 2
+                        }
+                    },
+                    {
+                        "k": {
+                            "a1": 1,
+                            "b1": 1
+                        }
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 0,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [],
+                "added": null,
+                "removed": null,
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "items": [
+                        {
+                            "k": {
+                                "a1": 1,
+                                "b1": 1
+                            }
+                        },
+                        {
+                            "k": {
+                                "a2": 2,
+                                "b2": 2
+                            }
+                        }
+                    ]
+                },
+                "rearranged_json": "{\"items\":[{\"k\":{\"a1\":1,\"b1\":1}},{\"k\":{\"a2\":2,\"b2\":2}}]}",
+                "patch": [],
+                "merge_patch": {},
+                "patch_applied": {
+                    "items": [
+                        {
+                            "k": {
+                                "a1": 1,
+                                "b1": 1
+                            }
+                        },
+                        {
+                            "k": {
+                                "a2": 2,
+                                "b2": 2
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-strip-first",
+            "original": {
+                "items": [
+                    {
+                        "key": "first"
+                    },
+                    {
+                        "key": "second"
+                    },
+                    {
+                        "key": "third"
+                    }
+                ]
+            },
+            "new": {
+                "items": [
+                    {
+                        "key": "second"
+                    },
+                    {
+                        "key": "third"
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 0,
+                "removed_cnt": 1,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [
+                    "/items/0"
+                ],
+                "modified_paths": [],
+                "added": null,
+                "removed": {
+                    "items": [
+                        {
+                            "key": "first"
+                        }
+                    ]
+                },
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "items": {
+                        "1": {
+                            "key": "second"
+                        },
+                        "2": {
+                            "key": "third"
+                        }
+                    }
+                },
+                "rearranged_json": "{\"items\":{\"1\":{\"key\":\"second\"},\"2\":{\"key\":\"third\"}}}",
+                "patch": [
+                    {
+                        "op": "remove",
+                        "path": "/items/0"
+                    }
+                ],
+                "merge_patch": {
+                    "items": {
+                        "1": {
+                            "key": "second"
+                        },
+                        "2": {
+                            "key": "third"
+                        }
+                    }
+                },
+                "patch_applied": {
+                    "items": [
+                        {
+                            "key": "second"
+                        },
+                        {
+                            "key": "third"
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-strip-mid",
+            "original": {
+                "items": [
+                    {
+                        "key": "first"
+                    },
+                    {
+                        "key": "second"
+                    },
+                    {
+                        "key": "third"
+                    }
+                ]
+            },
+            "new": {
+                "items": [
+                    {
+                        "key": "first"
+                    },
+                    {
+                        "key": "third"
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 0,
+                "removed_cnt": 1,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [
+                    "/items/1"
+                ],
+                "modified_paths": [],
+                "added": null,
+                "removed": {
+                    "items": {
+                        "1": {
+                            "key": "second"
+                        }
+                    }
+                },
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "items": {
+                        "0": {
+                            "key": "first"
+                        },
+                        "2": {
+                            "key": "third"
+                        }
+                    }
+                },
+                "rearranged_json": "{\"items\":{\"0\":{\"key\":\"first\"},\"2\":{\"key\":\"third\"}}}",
+                "patch": [
+                    {
+                        "op": "remove",
+                        "path": "/items/1"
+                    }
+                ],
+                "merge_patch": {
+                    "items": {
+                        "0": {
+                            "key": "first"
+                        },
+                        "2": {
+                            "key": "third"
+                        }
+                    }
+                },
+                "patch_applied": {
+                    "items": [
+                        {
+                            "key": "first"
+                        },
+                        {
+                            "key": "third"
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-strip-last",
+            "original": {
+                "items": [
+                    {
+                        "key": "first"
+                    },
+                    {
+                        "key": "second"
+                    },
+                    {
+                        "key": "third"
+                    }
+                ]
+            },
+            "new": {
+                "items": [
+                    {
+                        "key": "first"
+                    },
+                    {
+                        "key": "second"
+                    }
+                ]
+            },
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 0,
+                "removed_cnt": 1,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [
+                    "/items/2"
+                ],
+                "modified_paths": [],
+                "added": null,
+                "removed": {
+                    "items": {
+                        "2": {
+                            "key": "third"
+                        }
+                    }
+                },
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "items": [
+                        {
+                            "key": "first"
+                        },
+                        {
+                            "key": "second"
+                        }
+                    ]
+                },
+                "rearranged_json": "{\"items\":[{\"key\":\"first\"},{\"key\":\"second\"}]}",
+                "patch": [
+                    {
+                        "op": "remove",
+                        "path": "/items/2"
+                    }
+                ],
+                "merge_patch": {
+                    "items": [
+                        {
+                            "key": "first"
+                        },
+                        {
+                            "key": "second"
+                        }
+                    ]
+                },
+                "patch_applied": {
+                    "items": [
+                        {
+                            "key": "first"
+                        },
+                        {
+                            "key": "second"
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-duplicate-key-in-new-abandons",
+            "original": [
+                {
+                    "id": 1,
+                    "v": "a"
+                },
+                {
+                    "id": 2,
+                    "v": "b"
+                }
+            ],
+            "new": [
+                {
+                    "id": 1,
+                    "v": "x"
+                },
+                {
+                    "id": 1,
+                    "v": "y"
+                }
+            ],
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 3,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 3,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [
+                    "/0/v",
+                    "/1/id",
+                    "/1/v"
+                ],
+                "added": null,
+                "removed": null,
+                "modified_original": [
+                    {
+                        "v": "a"
+                    },
+                    {
+                        "id": 2,
+                        "v": "b"
+                    }
+                ],
+                "modified_new": [
+                    {
+                        "v": "x"
+                    },
+                    {
+                        "id": 1,
+                        "v": "y"
+                    }
+                ],
+                "modified_diff": [],
+                "rearranged": [
+                    {
+                        "id": 1,
+                        "v": "x"
+                    },
+                    {
+                        "id": 1,
+                        "v": "y"
+                    }
+                ],
+                "rearranged_json": "[{\"id\":1,\"v\":\"x\"},{\"id\":1,\"v\":\"y\"}]",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "/0/v",
+                        "value": "a"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/0/v",
+                        "value": "x"
+                    },
+                    {
+                        "op": "test",
+                        "path": "/1/id",
+                        "value": 2
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/1/id",
+                        "value": 1
+                    },
+                    {
+                        "op": "test",
+                        "path": "/1/v",
+                        "value": "b"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/1/v",
+                        "value": "y"
+                    }
+                ],
+                "merge_patch": [
+                    {
+                        "id": 1,
+                        "v": "x"
+                    },
+                    {
+                        "id": 1,
+                        "v": "y"
+                    }
+                ],
+                "patch_applied": [
+                    {
+                        "id": 1,
+                        "v": "x"
+                    },
+                    {
+                        "id": 1,
+                        "v": "y"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "diff-rearrange-arrays-changed-item-fills-gap",
+            "original": [
+                {
+                    "id": 1,
+                    "v": "a"
+                },
+                {
+                    "id": 2,
+                    "v": "b"
+                },
+                {
+                    "id": 3,
+                    "v": "c"
+                }
+            ],
+            "new": [
+                {
+                    "id": 1,
+                    "v": "a"
+                },
+                {
+                    "id": 4,
+                    "v": "d"
+                },
+                {
+                    "id": 3,
+                    "v": "c"
+                }
+            ],
+            "options": [
+                "rearrange_arrays"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 2,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 2,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [
+                    "/1/id",
+                    "/1/v"
+                ],
+                "added": null,
+                "removed": null,
+                "modified_original": {
+                    "1": {
+                        "id": 2,
+                        "v": "b"
+                    }
+                },
+                "modified_new": {
+                    "1": {
+                        "id": 4,
+                        "v": "d"
+                    }
+                },
+                "modified_diff": [],
+                "rearranged": [
+                    {
+                        "id": 1,
+                        "v": "a"
+                    },
+                    {
+                        "id": 4,
+                        "v": "d"
+                    },
+                    {
+                        "id": 3,
+                        "v": "c"
+                    }
+                ],
+                "rearranged_json": "[{\"id\":1,\"v\":\"a\"},{\"id\":4,\"v\":\"d\"},{\"id\":3,\"v\":\"c\"}]",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "/1/id",
+                        "value": 2
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/1/id",
+                        "value": 4
+                    },
+                    {
+                        "op": "test",
+                        "path": "/1/v",
+                        "value": "b"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/1/v",
+                        "value": "d"
+                    }
+                ],
+                "merge_patch": [
+                    {
+                        "id": 1,
+                        "v": "a"
+                    },
+                    {
+                        "id": 4,
+                        "v": "d"
+                    },
+                    {
+                        "id": 3,
+                        "v": "c"
+                    }
+                ],
+                "patch_applied": [
+                    {
+                        "id": 1,
+                        "v": "a"
+                    },
+                    {
+                        "id": 4,
+                        "v": "d"
+                    },
+                    {
+                        "id": 3,
+                        "v": "c"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "diff-stop-on-diff-array",
+            "original": [
+                1,
+                2,
+                3,
+                4
+            ],
+            "new": [
+                2,
+                4
+            ],
+            "options": [
+                "stop_on_diff"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 1,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [],
+                "added": null,
+                "removed": null,
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": null,
+                "rearranged_json": "null",
+                "patch": [],
+                "merge_patch": {}
+            }
+        },
+        {
+            "id": "diff-stop-on-diff-object-equal",
+            "original": {
+                "a": 1,
+                "b": {
+                    "c": 2
+                }
+            },
+            "new": {
+                "b": {
+                    "c": 2
+                },
+                "a": 1
+            },
+            "options": [
+                "stop_on_diff"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 0,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [],
+                "added": null,
+                "removed": null,
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "a": 1,
+                    "b": {
+                        "c": 2
+                    }
+                },
+                "rearranged_json": "{\"a\":1,\"b\":{\"c\":2}}",
+                "patch": [],
+                "merge_patch": {}
+            }
+        },
+        {
+            "id": "diff-stop-on-diff-object-added",
+            "original": {
+                "a": 1
+            },
+            "new": {
+                "a": 1,
+                "b": 2,
+                "c": 3
+            },
+            "options": [
+                "stop_on_diff"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 1,
+                "removed_cnt": 0,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [],
+                "added": null,
+                "removed": null,
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": null,
+                "rearranged_json": "null",
+                "patch": [],
+                "merge_patch": {}
+            }
+        },
+        {
+            "id": "diff-uri-fragment-paths",
+            "original": {
+                "a/b": 1,
+                "c%d": "old",
+                "m~n": true,
+                "removed key": 9
+            },
+            "new": {
+                "a/b": 1,
+                "c%d": "new",
+                "m~n": true,
+                "added key": 10
+            },
+            "options": [
+                "json_uri_fragment_id",
+                "collect_modified_diff"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 3,
+                "added_cnt": 1,
+                "removed_cnt": 1,
+                "modified_cnt": 1,
+                "added_paths": [
+                    "#/added+key"
+                ],
+                "removed_paths": [
+                    "#/removed+key"
+                ],
+                "modified_paths": [
+                    "#/c%25d"
+                ],
+                "added": {
+                    "added key": 10
+                },
+                "removed": {
+                    "removed key": 9
+                },
+                "modified_original": {
+                    "c%d": "old"
+                },
+                "modified_new": {
+                    "c%d": "new"
+                },
+                "modified_diff": [
+                    {
+                        "path": "#/c%25d",
+                        "original": "old",
+                        "new": "new"
+                    }
+                ],
+                "rearranged": {
+                    "a/b": 1,
+                    "c%d": "new",
+                    "m~n": true,
+                    "added key": 10
+                },
+                "rearranged_json": "{\"a/b\":1,\"c%d\":\"new\",\"m~n\":true,\"added key\":10}",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "#/c%25d",
+                        "value": "old"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "#/c%25d",
+                        "value": "new"
+                    },
+                    {
+                        "op": "remove",
+                        "path": "#/removed+key"
+                    },
+                    {
+                        "op": "add",
+                        "path": "#/added+key",
+                        "value": 10
+                    }
+                ],
+                "merge_patch": {
+                    "c%d": "new",
+                    "removed key": null,
+                    "added key": 10
+                },
+                "patch_applied": {
+                    "a/b": 1,
+                    "m~n": true,
+                    "c%d": "new",
+                    "added key": 10
+                }
+            }
+        },
+        {
+            "id": "diff-skip-json-patch",
+            "original": {
+                "root": {
+                    "a": 1,
+                    "b": 2
+                }
+            },
+            "new": {
+                "root": {
+                    "b": 3,
+                    "c": 4
+                }
+            },
+            "options": [
+                "skip_json_patch"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 3,
+                "added_cnt": 1,
+                "removed_cnt": 1,
+                "modified_cnt": 1,
+                "added_paths": [
+                    "/root/c"
+                ],
+                "removed_paths": [
+                    "/root/a"
+                ],
+                "modified_paths": [
+                    "/root/b"
+                ],
+                "added": {
+                    "root": {
+                        "c": 4
+                    }
+                },
+                "removed": {
+                    "root": {
+                        "a": 1
+                    }
+                },
+                "modified_original": {
+                    "root": {
+                        "b": 2
+                    }
+                },
+                "modified_new": {
+                    "root": {
+                        "b": 3
+                    }
+                },
+                "modified_diff": [],
+                "rearranged": {
+                    "root": {
+                        "b": 3,
+                        "c": 4
+                    }
+                },
+                "rearranged_json": "{\"root\":{\"b\":3,\"c\":4}}",
+                "patch": null,
+                "merge_patch": {
+                    "root": {
+                        "a": null,
+                        "b": 3,
+                        "c": 4
+                    }
+                }
+            }
+        },
+        {
+            "id": "diff-skip-json-merge-patch",
+            "original": {
+                "a": 1,
+                "b": 2
+            },
+            "new": {
+                "a": 10,
+                "c": 3
+            },
+            "options": [
+                "skip_json_merge_patch"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 3,
+                "added_cnt": 1,
+                "removed_cnt": 1,
+                "modified_cnt": 1,
+                "added_paths": [
+                    "/c"
+                ],
+                "removed_paths": [
+                    "/b"
+                ],
+                "modified_paths": [
+                    "/a"
+                ],
+                "added": {
+                    "c": 3
+                },
+                "removed": {
+                    "b": 2
+                },
+                "modified_original": {
+                    "a": 1
+                },
+                "modified_new": {
+                    "a": 10
+                },
+                "modified_diff": [],
+                "rearranged": {
+                    "a": 10,
+                    "c": 3
+                },
+                "rearranged_json": "{\"a\":10,\"c\":3}",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "/a",
+                        "value": 1
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/a",
+                        "value": 10
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/b"
+                    },
+                    {
+                        "op": "add",
+                        "path": "/c",
+                        "value": 3
+                    }
+                ],
+                "merge_patch": {},
+                "patch_applied": {
+                    "a": 10,
+                    "c": 3
+                }
+            }
+        },
+        {
+            "id": "diff-skip-test-ops",
+            "original": {
+                "a": 1,
+                "b": "old"
+            },
+            "new": {
+                "a": 2,
+                "b": "new",
+                "c": true
+            },
+            "options": [
+                "skip_test_ops"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 3,
+                "added_cnt": 1,
+                "removed_cnt": 0,
+                "modified_cnt": 2,
+                "added_paths": [
+                    "/c"
+                ],
+                "removed_paths": [],
+                "modified_paths": [
+                    "/a",
+                    "/b"
+                ],
+                "added": {
+                    "c": true
+                },
+                "removed": null,
+                "modified_original": {
+                    "a": 1,
+                    "b": "old"
+                },
+                "modified_new": {
+                    "a": 2,
+                    "b": "new"
+                },
+                "modified_diff": [],
+                "rearranged": {
+                    "a": 2,
+                    "b": "new",
+                    "c": true
+                },
+                "rearranged_json": "{\"a\":2,\"b\":\"new\",\"c\":true}",
+                "patch": [
+                    {
+                        "op": "replace",
+                        "path": "/a",
+                        "value": 2
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/b",
+                        "value": "new"
+                    },
+                    {
+                        "op": "add",
+                        "path": "/c",
+                        "value": true
+                    }
+                ],
+                "merge_patch": {
+                    "a": 2,
+                    "b": "new",
+                    "c": true
+                },
+                "patch_applied": {
+                    "a": 2,
+                    "b": "new",
+                    "c": true
+                }
+            }
+        },
+        {
+            "id": "diff-skip-paths-scalar-and-non-scalar",
+            "original": {
+                "a": 1,
+                "b": 2,
+                "c": 3,
+                "nested": {
+                    "x": "old"
+                }
+            },
+            "new": {
+                "a": 99,
+                "b": 2,
+                "d": 4,
+                "nested": {
+                    "x": "new"
+                }
+            },
+            "options": [],
+            "skip_paths": [
+                "/a",
+                "/c",
+                "/d",
+                "/nested/x"
+            ],
+            "expected": {
+                "diff_cnt": 2,
+                "added_cnt": 1,
+                "removed_cnt": 1,
+                "modified_cnt": 0,
+                "added_paths": [
+                    "/d"
+                ],
+                "removed_paths": [
+                    "/c"
+                ],
+                "modified_paths": [],
+                "added": {
+                    "d": 4
+                },
+                "removed": {
+                    "c": 3
+                },
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "a": 99,
+                    "b": 2,
+                    "nested": {
+                        "x": "new"
+                    },
+                    "d": 4
+                },
+                "rearranged_json": "{\"a\":99,\"b\":2,\"nested\":{\"x\":\"new\"},\"d\":4}",
+                "patch": [
+                    {
+                        "op": "remove",
+                        "path": "/c"
+                    },
+                    {
+                        "op": "add",
+                        "path": "/d",
+                        "value": 4
+                    }
+                ],
+                "merge_patch": {
+                    "c": null,
+                    "d": 4
+                }
+            }
+        },
+        {
+            "id": "diff-skip-paths-uri-fragment",
+            "original": {
+                "a/b": 1,
+                "keep": 2
+            },
+            "new": {
+                "a/b": 9,
+                "keep": 3
+            },
+            "options": [
+                "json_uri_fragment_id"
+            ],
+            "skip_paths": [
+                "#/a~1b"
+            ],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 1,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [
+                    "#/keep"
+                ],
+                "added": null,
+                "removed": null,
+                "modified_original": {
+                    "keep": 2
+                },
+                "modified_new": {
+                    "keep": 3
+                },
+                "modified_diff": [],
+                "rearranged": {
+                    "a/b": 9,
+                    "keep": 3
+                },
+                "rearranged_json": "{\"a/b\":9,\"keep\":3}",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "#/keep",
+                        "value": 2
+                    },
+                    {
+                        "op": "replace",
+                        "path": "#/keep",
+                        "value": 3
+                    }
+                ],
+                "merge_patch": {
+                    "keep": 3
+                }
+            }
+        },
+        {
+            "id": "diff-null-values-preserved-vs-removed",
+            "original": {
+                "key2": 2,
+                "key3": null,
+                "key4": [
+                    {
+                        "a": 1
+                    }
+                ]
+            },
+            "new": {
+                "key3": null
+            },
+            "options": [],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 2,
+                "added_cnt": 0,
+                "removed_cnt": 2,
+                "modified_cnt": 0,
+                "added_paths": [],
+                "removed_paths": [
+                    "/key2",
+                    "/key4"
+                ],
+                "modified_paths": [],
+                "added": null,
+                "removed": {
+                    "key2": 2,
+                    "key4": [
+                        {
+                            "a": 1
+                        }
+                    ]
+                },
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "key3": null
+                },
+                "rearranged_json": "{\"key3\":null}",
+                "patch": [
+                    {
+                        "op": "remove",
+                        "path": "/key2"
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/key4"
+                    }
+                ],
+                "merge_patch": {
+                    "key2": null,
+                    "key4": null
+                },
+                "patch_applied": {
+                    "key3": null
+                }
+            }
+        },
+        {
+            "id": "diff-double-array-remove-offset",
+            "original": [
+                {
+                    "name": "a"
+                },
+                {
+                    "name": "b"
+                },
+                {
+                    "name": "c"
+                }
+            ],
+            "new": [
+                {
+                    "name": "b"
+                }
+            ],
+            "options": [],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 3,
+                "added_cnt": 0,
+                "removed_cnt": 2,
+                "modified_cnt": 1,
+                "added_paths": [],
+                "removed_paths": [
+                    "/1",
+                    "/1"
+                ],
+                "modified_paths": [
+                    "/0/name"
+                ],
+                "added": null,
+                "removed": {
+                    "1": {
+                        "name": "c"
+                    }
+                },
+                "modified_original": [
+                    {
+                        "name": "a"
+                    }
+                ],
+                "modified_new": [
+                    {
+                        "name": "b"
+                    }
+                ],
+                "modified_diff": [],
+                "rearranged": [
+                    {
+                        "name": "b"
+                    }
+                ],
+                "rearranged_json": "[{\"name\":\"b\"}]",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "/0/name",
+                        "value": "a"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/0/name",
+                        "value": "b"
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/1"
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/1"
+                    }
+                ],
+                "merge_patch": [
+                    {
+                        "name": "b"
+                    }
+                ],
+                "patch_applied": [
+                    {
+                        "name": "b"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "diff-empty-array-to-object",
+            "original": {
+                "emptyObject": []
+            },
+            "new": {
+                "emptyObject": {
+                    "notEmpty": "value"
+                }
+            },
+            "options": [],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 1,
+                "removed_cnt": 0,
+                "modified_cnt": 0,
+                "added_paths": [
+                    "/emptyObject/notEmpty"
+                ],
+                "removed_paths": [],
+                "modified_paths": [],
+                "added": {
+                    "emptyObject": {
+                        "notEmpty": "value"
+                    }
+                },
+                "removed": null,
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "emptyObject": {
+                        "notEmpty": "value"
+                    }
+                },
+                "rearranged_json": "{\"emptyObject\":{\"notEmpty\":\"value\"}}",
+                "patch": [
+                    {
+                        "op": "add",
+                        "path": "/emptyObject/notEmpty",
+                        "value": "value"
+                    }
+                ],
+                "merge_patch": {
+                    "emptyObject": {
+                        "notEmpty": "value"
+                    }
+                },
+                "patch_applied": {
+                    "emptyObject": {
+                        "notEmpty": "value"
+                    }
+                }
+            }
+        },
+        {
+            "id": "diff-object-to-array-and-array-to-object",
+            "original": {
+                "x": {
+                    "a": 1
+                },
+                "y": [
+                    1,
+                    2
+                ]
+            },
+            "new": {
+                "x": [
+                    1,
+                    2
+                ],
+                "y": {
+                    "a": 1
+                }
+            },
+            "options": [],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 6,
+                "added_cnt": 3,
+                "removed_cnt": 3,
+                "modified_cnt": 0,
+                "added_paths": [
+                    "/x/0",
+                    "/x/1",
+                    "/y/a"
+                ],
+                "removed_paths": [
+                    "/x/a",
+                    "/y/0",
+                    "/y/0"
+                ],
+                "modified_paths": [],
+                "added": {
+                    "x": [
+                        1,
+                        2
+                    ],
+                    "y": {
+                        "a": 1
+                    }
+                },
+                "removed": {
+                    "x": {
+                        "a": 1
+                    },
+                    "y": [
+                        2,
+                        1
+                    ]
+                },
+                "modified_original": null,
+                "modified_new": null,
+                "modified_diff": [],
+                "rearranged": {
+                    "x": [
+                        1,
+                        2
+                    ],
+                    "y": {
+                        "a": 1
+                    }
+                },
+                "rearranged_json": "{\"x\":[1,2],\"y\":{\"a\":1}}",
+                "patch": [
+                    {
+                        "op": "remove",
+                        "path": "/x/a"
+                    },
+                    {
+                        "op": "add",
+                        "path": "/x/0",
+                        "value": 1
+                    },
+                    {
+                        "op": "add",
+                        "path": "/x/1",
+                        "value": 2
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/y/0"
+                    },
+                    {
+                        "op": "remove",
+                        "path": "/y/0"
+                    },
+                    {
+                        "op": "add",
+                        "path": "/y/a",
+                        "value": 1
+                    }
+                ],
+                "merge_patch": {
+                    "x": [
+                        1,
+                        2
+                    ],
+                    "y": {
+                        "a": 1
+                    }
+                },
+                "patch_applied": {
+                    "x": {
+                        "0": 1,
+                        "1": 2
+                    },
+                    "y": {
+                        "a": 1
+                    }
+                }
+            }
+        },
+        {
+            "id": "diff-root-scalars-and-null",
+            "original": "hello",
+            "new": null,
+            "options": [
+                "collect_modified_diff"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 1,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 1,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [
+                    ""
+                ],
+                "added": null,
+                "removed": null,
+                "modified_original": "hello",
+                "modified_new": null,
+                "modified_diff": [
+                    {
+                        "path": "",
+                        "original": "hello",
+                        "new": null
+                    }
+                ],
+                "rearranged": null,
+                "rearranged_json": "null",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "",
+                        "value": "hello"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "",
+                        "value": null
+                    }
+                ],
+                "merge_patch": null
+            }
+        },
+        {
+            "id": "diff-scalar-type-distinction",
+            "original": {
+                "i": 1,
+                "b": false,
+                "s": "1",
+                "n": null
+            },
+            "new": {
+                "i": 1,
+                "b": 0,
+                "s": 1,
+                "n": ""
+            },
+            "options": [
+                "collect_modified_diff"
+            ],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 4,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 4,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [
+                    "/i",
+                    "/b",
+                    "/s",
+                    "/n"
+                ],
+                "added": null,
+                "removed": null,
+                "modified_original": {
+                    "i": 1,
+                    "b": false,
+                    "s": "1",
+                    "n": null
+                },
+                "modified_new": {
+                    "i": 1,
+                    "b": 0,
+                    "s": 1,
+                    "n": ""
+                },
+                "modified_diff": [
+                    {
+                        "path": "/i",
+                        "original": 1,
+                        "new": 1
+                    },
+                    {
+                        "path": "/b",
+                        "original": false,
+                        "new": 0
+                    },
+                    {
+                        "path": "/s",
+                        "original": "1",
+                        "new": 1
+                    },
+                    {
+                        "path": "/n",
+                        "original": null,
+                        "new": ""
+                    }
+                ],
+                "rearranged": {
+                    "i": 1,
+                    "b": 0,
+                    "s": 1,
+                    "n": ""
+                },
+                "rearranged_json": "{\"i\":1,\"b\":0,\"s\":1,\"n\":\"\"}",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "/i",
+                        "value": 1
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/i",
+                        "value": 1
+                    },
+                    {
+                        "op": "test",
+                        "path": "/b",
+                        "value": false
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/b",
+                        "value": 0
+                    },
+                    {
+                        "op": "test",
+                        "path": "/s",
+                        "value": "1"
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/s",
+                        "value": 1
+                    },
+                    {
+                        "op": "test",
+                        "path": "/n",
+                        "value": null
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/n",
+                        "value": ""
+                    }
+                ],
+                "merge_patch": {
+                    "i": 1,
+                    "b": 0,
+                    "s": 1,
+                    "n": ""
+                },
+                "patch_applied": {
+                    "i": 1,
+                    "b": 0,
+                    "s": 1,
+                    "n": ""
+                }
+            }
+        },
+        {
+            "id": "diff-escaped-keys-slash-tilde",
+            "original": {
+                "a/b": 1,
+                "c~d": 2,
+                "~0": 3,
+                "~1": 4
+            },
+            "new": {
+                "a/b": 10,
+                "c~d": 2,
+                "~0": 30,
+                "~1": 4
+            },
+            "options": [],
+            "skip_paths": [],
+            "expected": {
+                "diff_cnt": 2,
+                "added_cnt": 0,
+                "removed_cnt": 0,
+                "modified_cnt": 2,
+                "added_paths": [],
+                "removed_paths": [],
+                "modified_paths": [
+                    "/a~1b",
+                    "/~00"
+                ],
+                "added": null,
+                "removed": null,
+                "modified_original": {
+                    "a/b": 1,
+                    "~0": 3
+                },
+                "modified_new": {
+                    "a/b": 10,
+                    "~0": 30
+                },
+                "modified_diff": [],
+                "rearranged": {
+                    "a/b": 10,
+                    "c~d": 2,
+                    "~0": 30,
+                    "~1": 4
+                },
+                "rearranged_json": "{\"a/b\":10,\"c~d\":2,\"~0\":30,\"~1\":4}",
+                "patch": [
+                    {
+                        "op": "test",
+                        "path": "/a~1b",
+                        "value": 1
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/a~1b",
+                        "value": 10
+                    },
+                    {
+                        "op": "test",
+                        "path": "/~00",
+                        "value": 3
+                    },
+                    {
+                        "op": "replace",
+                        "path": "/~00",
+                        "value": 30
+                    }
+                ],
+                "merge_patch": {
+                    "a/b": 10,
+                    "~0": 30
+                },
+                "patch_applied": {
+                    "c~d": 2,
+                    "~1": 4,
+                    "a/b": 10,
+                    "~0": 30
+                }
+            }
+        }
+    ]
+}

@@ -5,14 +5,14 @@ schema = 1
 [upstream]
 package = "swaggest/json-diff"
 version = "3.12.1"
-commit = "7ebc4eab95bcc73916433964c266588d09b35052"     # the full commit SHA of that release
+commit = "7ebc4eab95bcc73916433964c266588d09b35052"
 license = "MIT"
 url = "https://github.com/swaggest/json-diff"
 
 [environment]
 # The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
-image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
-php = "8.4"
+image = "dunglas/frankenphp:1.13.1-php8.5-bookworm@sha256:0e36938ef0ec00d872c1cbadecf3fdcea15e445b9d86e0f2fc8ab07ed17686de"
+php = "8.5"
 
 [environment.packages]
 "swaggest/json-diff" = "v3.12.1"
@@ -23,19 +23,269 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 0
+count = 133
 source = "self"
 
 [parity]
 level = "partial"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
+# ---------------------------------------------------------------------------
+# JsonDiff
+# ---------------------------------------------------------------------------
+
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of swaggest/json-diff"
+id = "diff.construct"
+upstream = "JsonDiff::__construct($original, $new, $options = 0, $skipPaths = [])"
 status = "planned"
 core = true
+
+[[ability]]
+id = "diff.rearranged"
+upstream = "JsonDiff::getRearranged() key-order normalisation matching original"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.counts"
+upstream = "JsonDiff::getDiffCnt(), getAddedCnt(), getRemovedCnt(), getModifiedCnt()"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.added"
+upstream = "JsonDiff::getAdded(), getAddedPaths()"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.removed"
+upstream = "JsonDiff::getRemoved(), getRemovedPaths()"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.modified"
+upstream = "JsonDiff::getModifiedOriginal(), getModifiedNew(), getModifiedPaths()"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.modified_diff"
+upstream = "JsonDiff::COLLECT_MODIFIED_DIFF and getModifiedDiff() (ModifiedPathDiff)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.get_patch"
+upstream = "JsonDiff::getPatch() generating RFC 6902 JsonPatch"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.get_merge_patch"
+upstream = "JsonDiff::getMergePatch() generating RFC 7396 JSON Merge Patch"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.option.rearrange_arrays"
+upstream = "JsonDiff::REARRANGE_ARRAYS unique-key and hash-based array rearrangement"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.option.stop_on_diff"
+upstream = "JsonDiff::STOP_ON_DIFF early exit on first difference"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.option.uri_fragment_id"
+upstream = "JsonDiff::JSON_URI_FRAGMENT_ID (#/...) pointer representation"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.option.skip_json_patch"
+upstream = "JsonDiff::SKIP_JSON_PATCH"
+status = "planned"
+core = false
+
+[[ability]]
+id = "diff.option.skip_json_merge_patch"
+upstream = "JsonDiff::SKIP_JSON_MERGE_PATCH"
+status = "planned"
+core = false
+
+[[ability]]
+id = "diff.option.skip_test_ops"
+upstream = "JsonDiff::SKIP_TEST_OPS"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.option.skip_paths"
+upstream = "JsonDiff::__construct $skipPaths path exclusion list"
+status = "planned"
+core = true
+
+[[ability]]
+id = "diff.option.tolerate_associative_arrays"
+upstream = "JsonDiff::TOLERATE_ASSOCIATIVE_ARRAYS"
+status = "planned"
+core = false
+
+# ---------------------------------------------------------------------------
+# JsonPatch (RFC 6902)
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "patch.import"
+upstream = "JsonPatch::import(array $data) with typed validation errors"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.export"
+upstream = "JsonPatch::export(JsonPatch $patch) and jsonSerialize()"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.op"
+upstream = "JsonPatch::op(OpPath $op) builder for add, remove, replace, move, copy, test"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.apply.add"
+upstream = "JsonPatch::apply() add operation (RFC 6902 Section 4.1)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.apply.remove"
+upstream = "JsonPatch::apply() remove operation (RFC 6902 Section 4.2)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.apply.replace"
+upstream = "JsonPatch::apply() replace operation (RFC 6902 Section 4.3)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.apply.move"
+upstream = "JsonPatch::apply() move operation (RFC 6902 Section 4.4)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.apply.copy"
+upstream = "JsonPatch::apply() copy operation (RFC 6902 Section 4.5)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.apply.test"
+upstream = "JsonPatch::apply() test operation (RFC 6902 Section 4.6)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.apply.stop_on_error"
+upstream = "JsonPatch::apply(&$original, $stopOnError = true) stop vs collect errors"
+status = "planned"
+core = true
+
+[[ability]]
+id = "patch.flags.strict_mode"
+upstream = "JsonPatch::STRICT_MODE disallowing empty array to object coercion"
+status = "planned"
+core = false
+
+[[ability]]
+id = "patch.flags.tolerate_associative_arrays"
+upstream = "JsonPatch::TOLERATE_ASSOCIATIVE_ARRAYS"
+status = "planned"
+core = false
+
+# ---------------------------------------------------------------------------
+# JsonMergePatch (RFC 7396)
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "merge_patch.apply"
+upstream = "JsonMergePatch::apply(&$original, $patch) (RFC 7396)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "merge_patch.diff"
+upstream = "JsonDiff::getMergePatch() / JsonMergePatch round-trip generation"
+status = "planned"
+core = true
+
+# ---------------------------------------------------------------------------
+# JsonPointer (RFC 6901)
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "pointer.escape_segment"
+upstream = "JsonPointer::escapeSegment($key, $isURIFragmentId = false)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "pointer.build_path"
+upstream = "JsonPointer::buildPath(array $pathItems, $isURIFragmentId = false)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "pointer.split_path"
+upstream = "JsonPointer::splitPath($path)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "pointer.get"
+upstream = "JsonPointer::get($holder, $pathItems) and getByPointer($holder, $pointer)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "pointer.add"
+upstream = "JsonPointer::add(&$holder, $pathItems, $value, $flags)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "pointer.remove"
+upstream = "JsonPointer::remove(&$holder, $pathItems, $flags)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "pointer.php_objects"
+upstream = "JsonPointer property access on arbitrary PHP class instances"
+status = "planned"
+core = false
+
+# ---------------------------------------------------------------------------
+# JsonHash and JsonValueReplace
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "hash.xor_hash"
+upstream = "JsonHash::xorHash($data, $path = '')"
+status = "planned"
+core = true
+
+[[ability]]
+id = "value_replace.process"
+upstream = "JsonValueReplace::process($data) and affectedPaths"
+status = "planned"
+core = false

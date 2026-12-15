@@ -1,0 +1,576 @@
+{
+    "suite": "rfc6902-examples",
+    "description": "RFC 6902 (JSON Patch) Appendix A and Section 4.1 example vectors.",
+    "provenance": {
+        "standard": "RFC 6902",
+        "title": "JavaScript Object Notation (JSON) Patch",
+        "authors": "P. Bryan, M. Nottingham",
+        "published": "2013-04",
+        "url": "https://www.rfc-editor.org/rfc/rfc6902",
+        "sections": [
+            "4.1",
+            "Appendix A (A.1-A.12, A.14-A.16)"
+        ],
+        "notes": "Appendix A.13 tests duplicate 'op' object keys in raw JSON text, which is a JSON parser syntax constraint rather than a decoded patch operation."
+    },
+    "cases": [
+        {
+            "id": "rfc6902-4.1-add-missing-parent",
+            "doc": {
+                "q": {
+                    "bar": 2
+                }
+            },
+            "patch": [
+                {
+                    "op": "add",
+                    "path": "/a/b",
+                    "value": 1
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Section 4.1",
+            "comment": "4.1. add with missing object",
+            "expected": {
+                "ok": false,
+                "error": {
+                    "message": "Non-existent path item: a",
+                    "kind": "path_error",
+                    "field": "path",
+                    "op_index": 0
+                }
+            }
+        },
+        {
+            "id": "rfc6902-a1-add-object-member",
+            "doc": {
+                "foo": "bar"
+            },
+            "patch": [
+                {
+                    "op": "add",
+                    "path": "/baz",
+                    "value": "qux"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.1",
+            "comment": "A.1. Adding an Object Member",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": "bar",
+                    "baz": "qux"
+                },
+                "exported": [
+                    {
+                        "op": "add",
+                        "path": "/baz",
+                        "value": "qux"
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a2-add-array-element",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ]
+            },
+            "patch": [
+                {
+                    "op": "add",
+                    "path": "/foo/1",
+                    "value": "qux"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.2",
+            "comment": "A.2. Adding an Array Element",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": [
+                        "bar",
+                        "qux",
+                        "baz"
+                    ]
+                },
+                "exported": [
+                    {
+                        "op": "add",
+                        "path": "/foo/1",
+                        "value": "qux"
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a3-remove-object-member",
+            "doc": {
+                "baz": "qux",
+                "foo": "bar"
+            },
+            "patch": [
+                {
+                    "op": "remove",
+                    "path": "/baz"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.3",
+            "comment": "A.3. Removing an Object Member",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": "bar"
+                },
+                "exported": [
+                    {
+                        "op": "remove",
+                        "path": "/baz"
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a4-remove-array-element",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "qux",
+                    "baz"
+                ]
+            },
+            "patch": [
+                {
+                    "op": "remove",
+                    "path": "/foo/1"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.4",
+            "comment": "A.4. Removing an Array Element",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": [
+                        "bar",
+                        "baz"
+                    ]
+                },
+                "exported": [
+                    {
+                        "op": "remove",
+                        "path": "/foo/1"
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a5-replace-value",
+            "doc": {
+                "baz": "qux",
+                "foo": "bar"
+            },
+            "patch": [
+                {
+                    "op": "replace",
+                    "path": "/baz",
+                    "value": "boo"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.5",
+            "comment": "A.5. Replacing a Value",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": "bar",
+                    "baz": "boo"
+                },
+                "exported": [
+                    {
+                        "op": "replace",
+                        "path": "/baz",
+                        "value": "boo"
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a6-move-value",
+            "doc": {
+                "foo": {
+                    "bar": "baz",
+                    "waldo": "fred"
+                },
+                "qux": {
+                    "corge": "grault"
+                }
+            },
+            "patch": [
+                {
+                    "op": "move",
+                    "from": "/foo/waldo",
+                    "path": "/qux/thud"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.6",
+            "comment": "A.6. Moving a Value",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": {
+                        "bar": "baz"
+                    },
+                    "qux": {
+                        "corge": "grault",
+                        "thud": "fred"
+                    }
+                },
+                "exported": [
+                    {
+                        "op": "move",
+                        "path": "/qux/thud",
+                        "from": "/foo/waldo"
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a7-move-array-element",
+            "doc": {
+                "foo": [
+                    "all",
+                    "grass",
+                    "cows",
+                    "eat"
+                ]
+            },
+            "patch": [
+                {
+                    "op": "move",
+                    "from": "/foo/1",
+                    "path": "/foo/3"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.7",
+            "comment": "A.7. Moving an Array Element",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": [
+                        "all",
+                        "cows",
+                        "eat",
+                        "grass"
+                    ]
+                },
+                "exported": [
+                    {
+                        "op": "move",
+                        "path": "/foo/3",
+                        "from": "/foo/1"
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a8-test-success",
+            "doc": {
+                "baz": "qux",
+                "foo": [
+                    "a",
+                    2,
+                    "c"
+                ]
+            },
+            "patch": [
+                {
+                    "op": "test",
+                    "path": "/baz",
+                    "value": "qux"
+                },
+                {
+                    "op": "test",
+                    "path": "/foo/1",
+                    "value": 2
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.8",
+            "comment": "A.8. Testing a Value: Success",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "baz": "qux",
+                    "foo": [
+                        "a",
+                        2,
+                        "c"
+                    ]
+                },
+                "exported": [
+                    {
+                        "op": "test",
+                        "path": "/baz",
+                        "value": "qux"
+                    },
+                    {
+                        "op": "test",
+                        "path": "/foo/1",
+                        "value": 2
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a9-test-error",
+            "doc": {
+                "baz": "qux"
+            },
+            "patch": [
+                {
+                    "op": "test",
+                    "path": "/baz",
+                    "value": "bar"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.9",
+            "comment": "A.9. Testing a Value: Error",
+            "expected": {
+                "ok": false,
+                "error": {
+                    "message": "Test operation {\"op\":\"test\",\"path\":\"/baz\",\"value\":\"bar\"} failed: \"qux\"",
+                    "kind": "test_failed",
+                    "actual": "qux"
+                }
+            }
+        },
+        {
+            "id": "rfc6902-a10-add-nested-member-object",
+            "doc": {
+                "foo": "bar"
+            },
+            "patch": [
+                {
+                    "op": "add",
+                    "path": "/child",
+                    "value": {
+                        "grandchild": {}
+                    }
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.10",
+            "comment": "A.10. Adding a nested Member Object",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": "bar",
+                    "child": {
+                        "grandchild": {}
+                    }
+                },
+                "exported": [
+                    {
+                        "op": "add",
+                        "path": "/child",
+                        "value": {
+                            "grandchild": {}
+                        }
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a11-ignore-unrecognized-elements",
+            "doc": {
+                "foo": "bar"
+            },
+            "patch": [
+                {
+                    "op": "add",
+                    "path": "/baz",
+                    "value": "qux",
+                    "xyz": 123
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.11",
+            "comment": "A.11. Ignoring Unrecognized Elements",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": "bar",
+                    "baz": "qux"
+                },
+                "exported": [
+                    {
+                        "op": "add",
+                        "path": "/baz",
+                        "value": "qux"
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a12-add-non-existent-target",
+            "doc": {
+                "foo": "bar"
+            },
+            "patch": [
+                {
+                    "op": "add",
+                    "path": "/baz/bat",
+                    "value": "qux"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.12",
+            "comment": "A.12. Adding to a Non-existent Target",
+            "expected": {
+                "ok": false,
+                "error": {
+                    "message": "Non-existent path item: baz",
+                    "kind": "path_error",
+                    "field": "path",
+                    "op_index": 0
+                }
+            }
+        },
+        {
+            "id": "rfc6902-a14-tilde-escape-ordering",
+            "doc": {
+                "/": 9,
+                "~1": 10
+            },
+            "patch": [
+                {
+                    "op": "test",
+                    "path": "/~01",
+                    "value": 10
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.14",
+            "comment": "A.14. ~ Escape Ordering",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "/": 9,
+                    "~1": 10
+                },
+                "exported": [
+                    {
+                        "op": "test",
+                        "path": "/~01",
+                        "value": 10
+                    }
+                ],
+                "errors": []
+            }
+        },
+        {
+            "id": "rfc6902-a15-compare-strings-and-numbers",
+            "doc": {
+                "/": 9,
+                "~1": 10
+            },
+            "patch": [
+                {
+                    "op": "test",
+                    "path": "/~01",
+                    "value": "10"
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.15",
+            "comment": "A.15. Comparing Strings and Numbers",
+            "expected": {
+                "ok": false,
+                "error": {
+                    "message": "Test operation {\"op\":\"test\",\"path\":\"/~01\",\"value\":\"10\"} failed: 10",
+                    "kind": "test_failed",
+                    "actual": 10
+                }
+            }
+        },
+        {
+            "id": "rfc6902-a16-add-array-value",
+            "doc": {
+                "foo": [
+                    "bar"
+                ]
+            },
+            "patch": [
+                {
+                    "op": "add",
+                    "path": "/foo/-",
+                    "value": [
+                        "abc",
+                        "def"
+                    ]
+                }
+            ],
+            "flags": [],
+            "stop_on_error": true,
+            "rfc_ref": "RFC 6902 Appendix A.16",
+            "comment": "A.16. Adding an Array Value",
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "foo": [
+                        "bar",
+                        [
+                            "abc",
+                            "def"
+                        ]
+                    ]
+                },
+                "exported": [
+                    {
+                        "op": "add",
+                        "path": "/foo/-",
+                        "value": [
+                            "abc",
+                            "def"
+                        ]
+                    }
+                ],
+                "errors": []
+            }
+        }
+    ]
+}

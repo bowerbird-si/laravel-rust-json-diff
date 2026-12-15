@@ -1,0 +1,216 @@
+{
+  "suite": "diff",
+  "description": "JsonDiff core diffing, key-order rearrangement, array rearrangement, option flags, skip paths, and partial diff collection.",
+  "cases": [
+    {
+      "id": "diff-identical-object",
+      "original": {"a": 1, "b": "two", "c": [true, null, 3]},
+      "new": {"c": [true, null, 3], "a": 1, "b": "two"},
+      "options": []
+    },
+    {
+      "id": "diff-basic-add-remove-modify",
+      "original": {"root": {"a": 1, "b": 2}},
+      "new": {"root": {"b": 3, "c": 4}},
+      "options": []
+    },
+    {
+      "id": "diff-rearrange-keys-and-collect-modified-diff",
+      "original": {
+        "key1": [4, 1, 2, 3],
+        "key2": 2,
+        "key3": {
+          "sub0": 0,
+          "sub1": "a",
+          "sub2": "b"
+        },
+        "key4": [
+          {"a": 1, "b": true},
+          {"a": 2, "b": false},
+          {"a": 3}
+        ]
+      },
+      "new": {
+        "key5": "wat",
+        "key1": [5, 1, 2, 3],
+        "key4": [
+          {"c": false, "a": 2},
+          {"a": 1, "b": true},
+          {"c": 1, "a": 3}
+        ],
+        "key3": {
+          "sub3": 0,
+          "sub2": false,
+          "sub1": "c"
+        }
+      },
+      "options": ["rearrange_arrays", "collect_modified_diff"]
+    },
+    {
+      "id": "diff-rearrange-arrays-nested-unique-keys",
+      "original": [
+        {"a": 1, "b": true, "subs": [{"s": 1}, {"s": 2}, {"s": 3}]},
+        {"a": 2, "b": false},
+        {"a": 3}
+      ],
+      "new": [
+        {"c": false, "a": 2},
+        {"a": 1, "b": true, "subs": [{"s": 3, "add": true}, {"s": 2}, {"s": 1}]},
+        {"c": 1, "a": 3}
+      ],
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-equal-items-no-unique-key",
+      "original": {"data": [{"A": 1, "C": [1, 2, 3]}, {"B": 2}]},
+      "new": {"data": [{"B": 2}, {"A": 1, "C": [3, 2, 1]}]},
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-equal-items-with-diff",
+      "original": {"data": [{"A": 1, "C": [1, 2, 3, 4]}, {"B": 2}]},
+      "new": {"data": [{"B": 2}, {"A": 1, "C": [5, 3, 2, 1]}]},
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-scalars",
+      "original": ["alpha", "beta", "gamma", "delta"],
+      "new": ["gamma", "alpha", "delta", "beta"],
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-nested-object-unique-key",
+      "original": {"items": [{"k": {"a1": 1, "b1": 1}}, {"k": {"a2": 2, "b2": 2}}]},
+      "new": {"items": [{"k": {"a2": 2, "b2": 2}}, {"k": {"a1": 1, "b1": 1}}]},
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-strip-first",
+      "original": {"items": [{"key": "first"}, {"key": "second"}, {"key": "third"}]},
+      "new": {"items": [{"key": "second"}, {"key": "third"}]},
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-strip-mid",
+      "original": {"items": [{"key": "first"}, {"key": "second"}, {"key": "third"}]},
+      "new": {"items": [{"key": "first"}, {"key": "third"}]},
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-strip-last",
+      "original": {"items": [{"key": "first"}, {"key": "second"}, {"key": "third"}]},
+      "new": {"items": [{"key": "first"}, {"key": "second"}]},
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-duplicate-key-in-new-abandons",
+      "original": [{"id": 1, "v": "a"}, {"id": 2, "v": "b"}],
+      "new": [{"id": 1, "v": "x"}, {"id": 1, "v": "y"}],
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-rearrange-arrays-changed-item-fills-gap",
+      "original": [{"id": 1, "v": "a"}, {"id": 2, "v": "b"}, {"id": 3, "v": "c"}],
+      "new": [{"id": 1, "v": "a"}, {"id": 4, "v": "d"}, {"id": 3, "v": "c"}],
+      "options": ["rearrange_arrays"]
+    },
+    {
+      "id": "diff-stop-on-diff-array",
+      "original": [1, 2, 3, 4],
+      "new": [2, 4],
+      "options": ["stop_on_diff"]
+    },
+    {
+      "id": "diff-stop-on-diff-object-equal",
+      "original": {"a": 1, "b": {"c": 2}},
+      "new": {"b": {"c": 2}, "a": 1},
+      "options": ["stop_on_diff"]
+    },
+    {
+      "id": "diff-stop-on-diff-object-added",
+      "original": {"a": 1},
+      "new": {"a": 1, "b": 2, "c": 3},
+      "options": ["stop_on_diff"]
+    },
+    {
+      "id": "diff-uri-fragment-paths",
+      "original": {"a/b": 1, "c%d": "old", "m~n": true, "removed key": 9},
+      "new": {"a/b": 1, "c%d": "new", "m~n": true, "added key": 10},
+      "options": ["json_uri_fragment_id", "collect_modified_diff"]
+    },
+    {
+      "id": "diff-skip-json-patch",
+      "original": {"root": {"a": 1, "b": 2}},
+      "new": {"root": {"b": 3, "c": 4}},
+      "options": ["skip_json_patch"]
+    },
+    {
+      "id": "diff-skip-json-merge-patch",
+      "original": {"a": 1, "b": 2},
+      "new": {"a": 10, "c": 3},
+      "options": ["skip_json_merge_patch"]
+    },
+    {
+      "id": "diff-skip-test-ops",
+      "original": {"a": 1, "b": "old"},
+      "new": {"a": 2, "b": "new", "c": true},
+      "options": ["skip_test_ops"]
+    },
+    {
+      "id": "diff-skip-paths-scalar-and-non-scalar",
+      "original": {"a": 1, "b": 2, "c": 3, "nested": {"x": "old"}},
+      "new": {"a": 99, "b": 2, "d": 4, "nested": {"x": "new"}},
+      "options": [],
+      "skip_paths": ["/a", "/c", "/d", "/nested/x"]
+    },
+    {
+      "id": "diff-skip-paths-uri-fragment",
+      "original": {"a/b": 1, "keep": 2},
+      "new": {"a/b": 9, "keep": 3},
+      "options": ["json_uri_fragment_id"],
+      "skip_paths": ["#/a~1b"]
+    },
+    {
+      "id": "diff-null-values-preserved-vs-removed",
+      "original": {"key2": 2, "key3": null, "key4": [{"a": 1}]},
+      "new": {"key3": null},
+      "options": []
+    },
+    {
+      "id": "diff-double-array-remove-offset",
+      "original": [{"name": "a"}, {"name": "b"}, {"name": "c"}],
+      "new": [{"name": "b"}],
+      "options": []
+    },
+    {
+      "id": "diff-empty-array-to-object",
+      "original": {"emptyObject": []},
+      "new": {"emptyObject": {"notEmpty": "value"}},
+      "options": []
+    },
+    {
+      "id": "diff-object-to-array-and-array-to-object",
+      "original": {"x": {"a": 1}, "y": [1, 2]},
+      "new": {"x": [1, 2], "y": {"a": 1}},
+      "options": []
+    },
+    {
+      "id": "diff-root-scalars-and-null",
+      "original": "hello",
+      "new": null,
+      "options": ["collect_modified_diff"]
+    },
+    {
+      "id": "diff-scalar-type-distinction",
+      "original": {"i": 1, "b": false, "s": "1", "n": null},
+      "new": {"i": 1.0, "b": 0, "s": 1, "n": ""},
+      "options": ["collect_modified_diff"]
+    },
+    {
+      "id": "diff-escaped-keys-slash-tilde",
+      "original": {"a/b": 1, "c~d": 2, "~0": 3, "~1": 4},
+      "new": {"a/b": 10, "c~d": 2, "~0": 30, "~1": 4},
+      "options": []
+    }
+  ]
+}

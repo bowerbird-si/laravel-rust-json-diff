@@ -1,0 +1,214 @@
+{
+  "suite": "patch",
+  "description": "JsonPatch import, export, validation errors, apply (stop_on_error true and false), STRICT_MODE, and edge cases.",
+  "cases": [
+    {
+      "id": "patch-import-export-apply-basic",
+      "doc": {"baz": "qux", "foo": "bar"},
+      "patch": [
+        {"op": "replace", "path": "/baz", "value": "boo"},
+        {"op": "add", "path": "/hello", "value": ["world"]},
+        {"op": "remove", "path": "/foo"}
+      ]
+    },
+    {
+      "id": "patch-copy-array-element",
+      "doc": ["AAA"],
+      "patch": [
+        {"op": "copy", "path": "/1", "from": "/0"}
+      ]
+    },
+    {
+      "id": "patch-add-root-and-array-append",
+      "doc": {},
+      "patch": [
+        {"op": "add", "path": "", "value": ["a", "b", "c", "d"]},
+        {"op": "remove", "path": "/3"},
+        {"op": "add", "path": "/-", "value": "e"}
+      ]
+    },
+    {
+      "id": "patch-double-inverse-remove",
+      "doc": [{"name": "a"}, {"name": "b"}, {"name": "c"}],
+      "patch": [
+        {"op": "remove", "path": "/2"},
+        {"op": "remove", "path": "/0"}
+      ]
+    },
+    {
+      "id": "patch-empty-array-to-object-default-mode",
+      "doc": {"emptyObject": []},
+      "patch": [
+        {"op": "add", "path": "/emptyObject/notEmpty", "value": "value"}
+      ],
+      "flags": []
+    },
+    {
+      "id": "patch-empty-array-to-object-strict-mode-fails",
+      "doc": {"emptyObject": []},
+      "patch": [
+        {"op": "add", "path": "/emptyObject/notEmpty", "value": "value"}
+      ],
+      "flags": ["strict_mode"]
+    },
+    {
+      "id": "patch-continue-on-error-collects-errors",
+      "doc": ["AAA"],
+      "patch": [
+        {"op": "test", "path": "/missing", "value": 1},
+        {"op": "copy", "path": "/1", "from": "/0"},
+        {"op": "test", "path": "/missing2", "value": null}
+      ],
+      "stop_on_error": false
+    },
+    {
+      "id": "patch-continue-on-error-test-and-move-from",
+      "doc": {"abc": "xyz"},
+      "patch": [
+        {"op": "test", "path": "/abc", "value": "def"},
+        {"op": "move", "path": "/target", "from": "/source"}
+      ],
+      "stop_on_error": false
+    },
+    {
+      "id": "patch-error-missing-op",
+      "doc": {},
+      "patch": [
+        {"path": "/a"}
+      ]
+    },
+    {
+      "id": "patch-error-missing-path",
+      "doc": {},
+      "patch": [
+        {"op": "remove"}
+      ]
+    },
+    {
+      "id": "patch-error-unknown-op",
+      "doc": {},
+      "patch": [
+        {"op": "wat", "path": "/a"}
+      ]
+    },
+    {
+      "id": "patch-error-invalid-op-type",
+      "doc": {},
+      "patch": [
+        {"op": true, "path": "/a", "value": 1}
+      ]
+    },
+    {
+      "id": "patch-error-invalid-path-type",
+      "doc": {},
+      "patch": [
+        {"op": "add", "path": {"foo": "bar"}, "value": 1}
+      ]
+    },
+    {
+      "id": "patch-error-invalid-from-type",
+      "doc": {},
+      "patch": [
+        {"op": "move", "path": "/a", "from": {"foo": "bar"}}
+      ]
+    },
+    {
+      "id": "patch-error-missing-value",
+      "doc": {},
+      "patch": [
+        {"op": "add", "path": "/a"}
+      ]
+    },
+    {
+      "id": "patch-error-missing-from",
+      "doc": {},
+      "patch": [
+        {"op": "copy", "path": "/a"}
+      ]
+    },
+    {
+      "id": "patch-error-non-object-op",
+      "doc": {},
+      "patch": [
+        "not-an-object"
+      ]
+    },
+    {
+      "id": "patch-error-invalid-path-prefix",
+      "doc": {},
+      "patch": [
+        {"op": "copy", "path": "invalid/path", "from": "/valid"}
+      ]
+    },
+    {
+      "id": "patch-error-invalid-from-prefix",
+      "doc": {},
+      "patch": [
+        {"op": "copy", "path": "/valid", "from": "invalid/from"}
+      ]
+    },
+    {
+      "id": "patch-error-test-failed",
+      "doc": {"abc": "xyz"},
+      "patch": [
+        {"op": "test", "path": "/abc", "value": "def"}
+      ]
+    },
+    {
+      "id": "patch-error-replace-missing",
+      "doc": {},
+      "patch": [
+        {"op": "replace", "path": "/some/path", "value": 23}
+      ]
+    },
+    {
+      "id": "patch-error-remove-missing",
+      "doc": {},
+      "patch": [
+        {"op": "remove", "path": "/some/path"}
+      ]
+    },
+    {
+      "id": "patch-error-array-leading-zero",
+      "doc": ["foo", "bar"],
+      "patch": [
+        {"op": "test", "path": "/01", "value": "bar"}
+      ]
+    },
+    {
+      "id": "patch-error-array-out-of-bounds",
+      "doc": ["foo"],
+      "patch": [
+        {"op": "add", "path": "/5", "value": "bar"}
+      ]
+    },
+    {
+      "id": "patch-error-array-negative-index",
+      "doc": ["foo"],
+      "patch": [
+        {"op": "add", "path": "/-1", "value": "bar"}
+      ]
+    },
+    {
+      "id": "patch-error-move-into-self-child",
+      "doc": {"a": {"b": 1}},
+      "patch": [
+        {"op": "move", "from": "/a", "path": "/a/b"}
+      ]
+    },
+    {
+      "id": "patch-add-null-value-allowed",
+      "doc": {"a": 1},
+      "patch": [
+        {"op": "add", "path": "/b", "value": null}
+      ]
+    },
+    {
+      "id": "patch-test-deep-object-unordered-keys",
+      "doc": {"a": {"x": 1, "y": 2}},
+      "patch": [
+        {"op": "test", "path": "/a", "value": {"y": 2, "x": 1}}
+      ]
+    }
+  ]
+}

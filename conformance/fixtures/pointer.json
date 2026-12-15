@@ -1,0 +1,654 @@
+{
+    "suite": "pointer",
+    "description": "JsonPointer escapeSegment, buildPath, splitPath, get, add, and remove, including RFC 6901 Sections 5 and 6 examples.",
+    "provenance": {
+        "standard": "RFC 6901",
+        "title": "JavaScript Object Notation (JSON) Pointer",
+        "authors": "P. Bryan, K. Zyp, M. Nottingham",
+        "published": "2013-04",
+        "url": "https://www.rfc-editor.org/rfc/rfc6901",
+        "sections": [
+            "5 (JSON String Representation)",
+            "6 (URI Fragment Identifier Representation)"
+        ]
+    },
+    "cases": [
+        {
+            "id": "pointer-escape-json-string",
+            "op": "escape_segment",
+            "key": "/project/{username}/{project}~v1",
+            "uri_fragment": false,
+            "expected": {
+                "ok": true,
+                "result": "~1project~1{username}~1{project}~0v1"
+            }
+        },
+        {
+            "id": "pointer-escape-uri-fragment",
+            "op": "escape_segment",
+            "key": "/project/{username}/{project}",
+            "uri_fragment": true,
+            "expected": {
+                "ok": true,
+                "result": "~1project~1%7Busername%7D~1%7Bproject%7D"
+            }
+        },
+        {
+            "id": "pointer-escape-uri-fragment-space-and-tilde",
+            "op": "escape_segment",
+            "key": "a b/c~d%e",
+            "uri_fragment": true,
+            "expected": {
+                "ok": true,
+                "result": "a+b~1c~0d%25e"
+            }
+        },
+        {
+            "id": "pointer-build-path-json-string",
+            "op": "build_path",
+            "segments": [
+                "key1",
+                "/project/{username}/{project}",
+                "key2"
+            ],
+            "uri_fragment": false,
+            "expected": {
+                "ok": true,
+                "result": "/key1/~1project~1{username}~1{project}/key2"
+            }
+        },
+        {
+            "id": "pointer-build-path-uri-fragment",
+            "op": "build_path",
+            "segments": [
+                "key1",
+                "/project/{username}/{project}",
+                "key2"
+            ],
+            "uri_fragment": true,
+            "expected": {
+                "ok": true,
+                "result": "#/key1/~1project~1%7Busername%7D~1%7Bproject%7D/key2"
+            }
+        },
+        {
+            "id": "pointer-build-path-empty-root",
+            "op": "build_path",
+            "segments": [],
+            "uri_fragment": false,
+            "expected": {
+                "ok": true,
+                "result": ""
+            }
+        },
+        {
+            "id": "pointer-build-path-empty-uri-root",
+            "op": "build_path",
+            "segments": [],
+            "uri_fragment": true,
+            "expected": {
+                "ok": true,
+                "result": "#"
+            }
+        },
+        {
+            "id": "pointer-split-path-json-string",
+            "op": "split_path",
+            "path": "/a~1b/m~0n/~01/",
+            "expected": {
+                "ok": true,
+                "segments": [
+                    "a/b",
+                    "m~n",
+                    "~1",
+                    ""
+                ]
+            }
+        },
+        {
+            "id": "pointer-split-path-uri-fragment",
+            "op": "split_path",
+            "path": "#/c%25d/e%5Ef/g%7Ch/i%5Cj/k%22l/%20/m~0n",
+            "expected": {
+                "ok": true,
+                "segments": [
+                    "c%d",
+                    "e^f",
+                    "g|h",
+                    "i\\j",
+                    "k\"l",
+                    " ",
+                    "m~n"
+                ]
+            }
+        },
+        {
+            "id": "pointer-split-path-root-empty",
+            "op": "split_path",
+            "path": "",
+            "expected": {
+                "ok": true,
+                "segments": []
+            }
+        },
+        {
+            "id": "pointer-split-path-root-hash",
+            "op": "split_path",
+            "path": "#",
+            "expected": {
+                "ok": true,
+                "segments": []
+            }
+        },
+        {
+            "id": "pointer-split-path-invalid-no-slash",
+            "op": "split_path",
+            "path": "invalid/path",
+            "expected": {
+                "ok": false,
+                "error": {
+                    "message": "Path must start with \"/\": invalid/path",
+                    "kind": "pointer_error"
+                }
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-root",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "",
+            "expected": {
+                "ok": true,
+                "value": {
+                    "foo": [
+                        "bar",
+                        "baz"
+                    ],
+                    "": 0,
+                    "a/b": 1,
+                    "c%d": 2,
+                    "e^f": 3,
+                    "g|h": 4,
+                    "i\\j": 5,
+                    "k\"l": 6,
+                    " ": 7,
+                    "m~n": 8
+                }
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-foo",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/foo",
+            "expected": {
+                "ok": true,
+                "value": [
+                    "bar",
+                    "baz"
+                ]
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-foo-0",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/foo/0",
+            "expected": {
+                "ok": true,
+                "value": "bar"
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-empty-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/",
+            "expected": {
+                "ok": true,
+                "value": 0
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-slash-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/a~1b",
+            "expected": {
+                "ok": true,
+                "value": 1
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-percent-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/c%d",
+            "expected": {
+                "ok": true,
+                "value": 2
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s5-space-and-tilde",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 5",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "/m~0n",
+            "expected": {
+                "ok": true,
+                "value": 8
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-percent-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/c%25d",
+            "expected": {
+                "ok": true,
+                "value": 2
+            }
+        },
+        {
+            "id": "pointer-rfc6901-s6-uri-space-key",
+            "op": "get",
+            "rfc_ref": "RFC 6901 Section 6",
+            "doc": {
+                "foo": [
+                    "bar",
+                    "baz"
+                ],
+                "": 0,
+                "a/b": 1,
+                "c%d": 2,
+                "e^f": 3,
+                "g|h": 4,
+                "i\\j": 5,
+                "k\"l": 6,
+                " ": 7,
+                "m~n": 8
+            },
+            "pointer": "#/%20",
+            "expected": {
+                "ok": true,
+                "value": 7
+            }
+        },
+        {
+            "id": "pointer-get-numeric-object-key",
+            "op": "get",
+            "doc": {
+                "l1": {
+                    "200": 1
+                }
+            },
+            "pointer": "/l1/200",
+            "expected": {
+                "ok": true,
+                "value": 1
+            }
+        },
+        {
+            "id": "pointer-get-null-value-succeeds",
+            "op": "get",
+            "doc": {
+                "a": null
+            },
+            "pointer": "/a",
+            "expected": {
+                "ok": true,
+                "value": null
+            }
+        },
+        {
+            "id": "pointer-get-missing-key-errors",
+            "op": "get",
+            "doc": {
+                "l1": {
+                    "l2": "hello"
+                }
+            },
+            "pointer": "/l1/l2/non-existent",
+            "expected": {
+                "ok": false,
+                "error": {
+                    "message": "Key not found: non-existent",
+                    "kind": "pointer_error"
+                }
+            }
+        },
+        {
+            "id": "pointer-add-recursive-key-creation",
+            "op": "add",
+            "doc": {},
+            "pointer": "/l1/l2/l3",
+            "value": "hello!",
+            "flags": [
+                "recursive_key_creation"
+            ],
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "l1": {
+                        "l2": {
+                            "l3": "hello!"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "id": "pointer-add-recursive-zero-creates-array",
+            "op": "add",
+            "doc": {
+                "l1": {}
+            },
+            "pointer": "/l1/l2/0/0",
+            "value": 0,
+            "flags": [
+                "recursive_key_creation"
+            ],
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "l1": {
+                        "l2": [
+                            [
+                                0
+                            ]
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "id": "pointer-add-skip-if-isset-preserves-existing",
+            "op": "add",
+            "doc": {
+                "l1": {
+                    "l2": "first"
+                }
+            },
+            "pointer": "/l1/l2",
+            "value": "second",
+            "flags": [
+                "skip_if_isset"
+            ],
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "l1": {
+                        "l2": "first"
+                    }
+                }
+            }
+        },
+        {
+            "id": "pointer-add-skip-if-isset-overwrites-null",
+            "op": "add",
+            "doc": {
+                "l1": {
+                    "l2": null
+                }
+            },
+            "pointer": "/l1/l2",
+            "value": "second",
+            "flags": [
+                "skip_if_isset"
+            ],
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "l1": {
+                        "l2": "second"
+                    }
+                }
+            }
+        },
+        {
+            "id": "pointer-add-without-recursive-fails-on-missing-parent",
+            "op": "add",
+            "doc": {},
+            "pointer": "/l1/l2",
+            "value": 1,
+            "flags": [],
+            "expected": {
+                "ok": false,
+                "error": {
+                    "message": "Non-existent path item: l1",
+                    "kind": "pointer_error"
+                }
+            }
+        },
+        {
+            "id": "pointer-add-array-insert-shifts",
+            "op": "add",
+            "doc": {
+                "arr": [
+                    "a",
+                    "c"
+                ]
+            },
+            "pointer": "/arr/1",
+            "value": "b",
+            "flags": [],
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "arr": [
+                        "a",
+                        "b",
+                        "c"
+                    ]
+                }
+            }
+        },
+        {
+            "id": "pointer-add-array-append-dash",
+            "op": "add",
+            "doc": {
+                "arr": [
+                    "a",
+                    "b"
+                ]
+            },
+            "pointer": "/arr/-",
+            "value": "c",
+            "flags": [],
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "arr": [
+                        "a",
+                        "b",
+                        "c"
+                    ]
+                }
+            }
+        },
+        {
+            "id": "pointer-remove-object-key",
+            "op": "remove",
+            "doc": {
+                "l1": {
+                    "l2": {
+                        "l3": "hello!"
+                    },
+                    "keep": 1
+                }
+            },
+            "pointer": "/l1/l2",
+            "flags": [],
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "l1": {
+                        "keep": 1
+                    }
+                },
+                "removed": {
+                    "l3": "hello!"
+                }
+            }
+        },
+        {
+            "id": "pointer-remove-array-element-shifts",
+            "op": "remove",
+            "doc": {
+                "l1": [
+                    "foo",
+                    "bar",
+                    "baz"
+                ]
+            },
+            "pointer": "/l1/1",
+            "flags": [],
+            "expected": {
+                "ok": true,
+                "doc": {
+                    "l1": [
+                        "foo",
+                        "baz"
+                    ]
+                },
+                "removed": "bar"
+            }
+        },
+        {
+            "id": "pointer-remove-missing-key-errors",
+            "op": "remove",
+            "doc": {
+                "l1": {}
+            },
+            "pointer": "/l1/missing",
+            "flags": [],
+            "expected": {
+                "ok": false,
+                "error": {
+                    "message": "Key not found: missing",
+                    "kind": "pointer_error"
+                }
+            }
+        }
+    ]
+}

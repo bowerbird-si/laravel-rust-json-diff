@@ -1,0 +1,126 @@
+{
+  "suite": "rfc7396-examples",
+  "description": "RFC 7396 (JSON Merge Patch) Section 3 and Appendix A example vectors.",
+  "provenance": {
+    "standard": "RFC 7396",
+    "title": "JSON Merge Patch",
+    "authors": "P. Hoffman, J. Snell",
+    "published": "2014-10",
+    "url": "https://www.rfc-editor.org/rfc/rfc7396",
+    "sections": ["3", "Appendix A (all 15 test cases)"]
+  },
+  "cases": [
+    {
+      "id": "rfc7396-s3-example-document",
+      "rfc_ref": "RFC 7396 Section 3",
+      "comment": "Section 3 example merge patch",
+      "doc": {
+        "title": "Goodbye!",
+        "author": {
+          "givenName": "John",
+          "familyName": "Doe"
+        },
+        "tags": ["example", "sample"],
+        "content": "This will be unchanged"
+      },
+      "patch": {
+        "title": "Hello!",
+        "phoneNumber": "+01-123-456-7890",
+        "author": {
+          "familyName": null
+        },
+        "tags": ["example"]
+      }
+    },
+    {
+      "id": "rfc7396-a01-replace-member",
+      "rfc_ref": "RFC 7396 Appendix A #1",
+      "doc": {"a": "b"},
+      "patch": {"a": "c"}
+    },
+    {
+      "id": "rfc7396-a02-add-member",
+      "rfc_ref": "RFC 7396 Appendix A #2",
+      "doc": {"a": "b"},
+      "patch": {"b": "c"}
+    },
+    {
+      "id": "rfc7396-a03-delete-sole-member",
+      "rfc_ref": "RFC 7396 Appendix A #3",
+      "doc": {"a": "b"},
+      "patch": {"a": null}
+    },
+    {
+      "id": "rfc7396-a04-delete-one-of-two",
+      "rfc_ref": "RFC 7396 Appendix A #4",
+      "doc": {"a": "b", "b": "c"},
+      "patch": {"a": null}
+    },
+    {
+      "id": "rfc7396-a05-replace-array-with-string",
+      "rfc_ref": "RFC 7396 Appendix A #5",
+      "doc": {"a": ["b"]},
+      "patch": {"a": "c"}
+    },
+    {
+      "id": "rfc7396-a06-replace-string-with-array",
+      "rfc_ref": "RFC 7396 Appendix A #6",
+      "doc": {"a": "c"},
+      "patch": {"a": ["b"]}
+    },
+    {
+      "id": "rfc7396-a07-nested-modify-and-delete-missing",
+      "rfc_ref": "RFC 7396 Appendix A #7",
+      "doc": {"a": {"b": "c"}},
+      "patch": {"a": {"b": "d", "c": null}}
+    },
+    {
+      "id": "rfc7396-a08-replace-array-of-objects",
+      "rfc_ref": "RFC 7396 Appendix A #8",
+      "doc": {"a": [{"b": "c"}]},
+      "patch": {"a": [1]}
+    },
+    {
+      "id": "rfc7396-a09-replace-root-array",
+      "rfc_ref": "RFC 7396 Appendix A #9",
+      "doc": ["a", "b"],
+      "patch": ["c", "d"]
+    },
+    {
+      "id": "rfc7396-a10-replace-root-object-with-array",
+      "rfc_ref": "RFC 7396 Appendix A #10",
+      "doc": {"a": "b"},
+      "patch": ["c"]
+    },
+    {
+      "id": "rfc7396-a11-replace-root-with-null",
+      "rfc_ref": "RFC 7396 Appendix A #11",
+      "doc": {"a": "foo"},
+      "patch": null
+    },
+    {
+      "id": "rfc7396-a12-replace-root-with-string",
+      "rfc_ref": "RFC 7396 Appendix A #12",
+      "doc": {"a": "foo"},
+      "patch": "bar"
+    },
+    {
+      "id": "rfc7396-a13-preserve-existing-null-member",
+      "rfc_ref": "RFC 7396 Appendix A #13",
+      "doc": {"e": null},
+      "patch": {"a": 1}
+    },
+    {
+      "id": "rfc7396-a14-replace-root-array-with-object",
+      "rfc_ref": "RFC 7396 Appendix A #14",
+      "doc": [1, 2],
+      "patch": {"a": "b", "c": null}
+    },
+    {
+      "id": "rfc7396-a15-create-nested-empty-object",
+      "rfc_ref": "RFC 7396 Appendix A #15",
+      "doc": {},
+      "patch": {"a": {"bb": {"ccc": null}}}
+    }
+  ]
+}

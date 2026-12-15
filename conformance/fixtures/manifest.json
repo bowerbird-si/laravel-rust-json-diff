@@ -1,0 +1,56 @@
+{
+    "format_version": 1,
+    "generator": "conformance/php/generate.php",
+    "php": "8.5.12",
+    "extensions": {
+        "json": "8.5.12"
+    },
+    "packages": {
+        "swaggest/json-diff": "v3.12.1"
+    },
+    "files": [
+        "diff.json",
+        "patch.json",
+        "rfc6902-examples.json",
+        "rfc7396-examples.json",
+        "pointer.json",
+        "hash-and-replace.json"
+    ],
+    "case_count": 133,
+    "standard_vectors": {
+        "rfc6902-examples.json": {
+            "standard": "RFC 6902",
+            "title": "JavaScript Object Notation (JSON) Patch",
+            "authors": "P. Bryan, M. Nottingham",
+            "published": "2013-04",
+            "url": "https://www.rfc-editor.org/rfc/rfc6902",
+            "sections": [
+                "4.1",
+                "Appendix A (A.1-A.12, A.14-A.16)"
+            ],
+            "notes": "Appendix A.13 tests duplicate 'op' object keys in raw JSON text, which is a JSON parser syntax constraint rather than a decoded patch operation."
+        },
+        "rfc7396-examples.json": {
+            "standard": "RFC 7396",
+            "title": "JSON Merge Patch",
+            "authors": "P. Hoffman, J. Snell",
+            "published": "2014-10",
+            "url": "https://www.rfc-editor.org/rfc/rfc7396",
+            "sections": [
+                "3",
+                "Appendix A (all 15 test cases)"
+            ]
+        },
+        "pointer.json": {
+            "standard": "RFC 6901",
+            "title": "JavaScript Object Notation (JSON) Pointer",
+            "authors": "P. Bryan, K. Zyp, M. Nottingham",
+            "published": "2013-04",
+            "url": "https://www.rfc-editor.org/rfc/rfc6901",
+            "sections": [
+                "5 (JSON String Representation)",
+                "6 (URI Fragment Identifier Representation)"
+            ]
+        }
+    }
+}
