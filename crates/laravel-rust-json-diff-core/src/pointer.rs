@@ -286,22 +286,8 @@ impl JsonPointer {
             return Ok(base_metrics);
         }
 
-        let added_total = ValueMetrics {
-            nodes: val_metrics.nodes.saturating_add(preflight.created_nodes),
-            estimated_bytes: val_metrics
-                .estimated_bytes
-                .saturating_add(preflight.created_bytes),
-            depth: val_metrics.depth,
-        };
-
-        let next_metrics = match check_delta(
-            base_metrics,
-            preflight.replaced_metrics,
-            added_total,
-            preflight.extra_bytes,
-            segments.len(),
-            limits,
-        ) {
+        let next_metrics = match preflight.project_metrics(base_metrics, val_metrics, segments.len(), limits)
+        {
             Ok(m) => m,
             Err(e) => {
                 drop_value_iteratively(value);
@@ -312,6 +298,61 @@ impl JsonPointer {
         // Preflight succeeded: perform the mutation (depth already bounded by effective_max_depth).
         add_mut_checked(holder, segments, value, flags)?;
         Ok(next_metrics)
+    }
+
+    /// Restores a previously removed value back to its exact `segments` location in `holder`.
+    /// Used to guarantee single-operation atomicity when a `move` fails after removing `from`.
+    pub(crate) fn restore_removed_at<S: AsRef<str>>(holder: &mut Value, segments: &[S], value: Value) {
+        let Some((leaf, parents)) = segments.split_last() else {
+            let old = std::mem::replace(holder, value);
+            drop_value_iteratively(old);
+            return;
+        };
+        let mut cur = holder;
+        for seg in parents {
+            let key = seg.as_ref();
+            match cur {
+                Value::Object(map) => {
+                    let Some(next) = map.get_mut(key) else {
+                        drop_value_iteratively(value);
+                        return;
+                    };
+                    cur = next;
+                }
+                Value::Array(arr) => {
+                    let Some(idx) = parse_canonical_array_index(key) else {
+                        drop_value_iteratively(value);
+                        return;
+                    };
+                    let Some(next) = arr.get_mut(idx) else {
+                        drop_value_iteratively(value);
+                        return;
+                    };
+                    cur = next;
+                }
+                _ => {
+                    drop_value_iteratively(value);
+                    return;
+                }
+            }
+        }
+        let leaf_key = leaf.as_ref();
+        match cur {
+            Value::Object(map) => {
+                map.insert(leaf_key.to_owned(), value);
+            }
+            Value::Array(arr) => {
+                if let Some(idx) = parse_canonical_array_index(leaf_key) {
+                    let pos = idx.min(arr.len());
+                    arr.insert(pos, value);
+                } else {
+                    drop_value_iteratively(value);
+                }
+            }
+            _ => {
+                drop_value_iteratively(value);
+            }
+        }
     }
 
     /// Removes and returns the value at `segments` in `holder` using default [`Limits`].
@@ -395,7 +436,6 @@ impl JsonPointer {
         match current {
             Value::Object(map) => {
                 let had_multiple = map.len() > 1;
-                let shift_steps = map.len();
                 let removed = map
                     .shift_remove(leaf_key)
                     .ok_or_else(|| JsonPointerError::KeyNotFound {
@@ -408,7 +448,6 @@ impl JsonPointer {
                     removed,
                     RemoveCost {
                         overhead_bytes: overhead,
-                        shift_steps,
                     },
                 ))
             }
@@ -423,13 +462,11 @@ impl JsonPointer {
                     });
                 }
                 let had_multiple = arr.len() > 1;
-                let shift_steps = arr.len().saturating_sub(idx);
                 let removed = arr.remove(idx);
                 Ok((
                     removed,
                     RemoveCost {
                         overhead_bytes: usize::from(had_multiple),
-                        shift_steps,
                     },
                 ))
             }
@@ -443,19 +480,42 @@ impl JsonPointer {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RemoveCost {
     pub(crate) overhead_bytes: usize,
-    pub(crate) shift_steps: usize,
 }
 
-struct AddPreflight {
-    skip_write: bool,
-    replaced_metrics: Option<ValueMetrics>,
-    created_nodes: usize,
-    created_bytes: usize,
-    extra_bytes: usize,
+pub(crate) struct AddPreflight {
+    pub(crate) skip_write: bool,
+    pub(crate) replaced_metrics: Option<ValueMetrics>,
+    pub(crate) created_nodes: usize,
+    pub(crate) created_bytes: usize,
+    pub(crate) extra_bytes: usize,
+}
+
+impl AddPreflight {
+    pub(crate) fn project_metrics(
+        &self,
+        base_metrics: ValueMetrics,
+        val_metrics: ValueMetrics,
+        target_depth: usize,
+        limits: &Limits,
+    ) -> Result<ValueMetrics, LimitError> {
+        let added_total = ValueMetrics {
+            nodes: val_metrics.nodes.saturating_add(self.created_nodes),
+            estimated_bytes: val_metrics.estimated_bytes.saturating_add(self.created_bytes),
+            depth: val_metrics.depth,
+        };
+        check_delta(
+            base_metrics,
+            self.replaced_metrics,
+            added_total,
+            self.extra_bytes,
+            target_depth,
+            limits,
+        )
+    }
 }
 
 /// Validates target reachability, flag rules, and exact byte/node deltas BEFORE mutating `holder`.
-fn preflight_add<S: AsRef<str>>(
+pub(crate) fn preflight_add<S: AsRef<str>>(
     holder: &Value,
     segments: &[S],
     flags: PointerFlags,
@@ -486,6 +546,7 @@ fn preflight_add<S: AsRef<str>>(
     }
 
     let mut current: Option<&Value> = Some(holder);
+    let mut replaced_metrics: Option<ValueMetrics> = None;
     let mut created_nodes: usize = 0;
     let mut created_bytes: usize = 0;
     let mut extra_bytes: usize = 0;
@@ -524,7 +585,7 @@ fn preflight_add<S: AsRef<str>>(
                     extra_bytes = extra_bytes.saturating_add(key_overhead);
                     return Ok(AddPreflight {
                         skip_write: false,
-                        replaced_metrics: None,
+                        replaced_metrics,
                         created_nodes,
                         created_bytes,
                         extra_bytes,
@@ -563,16 +624,21 @@ fn preflight_add<S: AsRef<str>>(
                         key: bound_token(key),
                     });
                 }
-                let is_existing_null = current.is_some();
+                if current.is_some() {
+                    // Converting an existing `null` (1 node, 4 bytes) into `{}` or `[]` (1 node, 2 bytes).
+                    replaced_metrics = Some(ValueMetrics {
+                        nodes: 1,
+                        estimated_bytes: 4,
+                        depth: 0,
+                    });
+                    created_nodes = created_nodes.saturating_add(1);
+                    created_bytes = created_bytes.saturating_add(2);
+                }
                 if key == "0" {
-                    if is_existing_null {
-                        // Replacing existing `null` (4 bytes) with `[...]` (2 bytes)
-                        created_bytes = created_bytes.saturating_add(2);
-                    }
                     if is_last {
                         return Ok(AddPreflight {
                             skip_write: false,
-                            replaced_metrics: None,
+                            replaced_metrics,
                             created_nodes,
                             created_bytes,
                             extra_bytes,
@@ -582,16 +648,13 @@ fn preflight_add<S: AsRef<str>>(
                     created_bytes = created_bytes.saturating_add(2);
                     current = None;
                 } else {
-                    if is_existing_null {
-                        created_bytes = created_bytes.saturating_add(2);
-                    }
                     extra_bytes = extra_bytes
                         .saturating_add(escaped_json_str_len(key))
                         .saturating_add(1);
                     if is_last {
                         return Ok(AddPreflight {
                             skip_write: false,
-                            replaced_metrics: None,
+                            replaced_metrics,
                             created_nodes,
                             created_bytes,
                             extra_bytes,
@@ -612,7 +675,7 @@ fn preflight_add<S: AsRef<str>>(
                     if is_last {
                         return Ok(AddPreflight {
                             skip_write: false,
-                            replaced_metrics: None,
+                            replaced_metrics,
                             created_nodes,
                             created_bytes,
                             extra_bytes,
@@ -636,7 +699,7 @@ fn preflight_add<S: AsRef<str>>(
                     extra_bytes = extra_bytes.saturating_add(usize::from(!arr.is_empty()));
                     return Ok(AddPreflight {
                         skip_write: false,
-                        replaced_metrics: None,
+                        replaced_metrics,
                         created_nodes,
                         created_bytes,
                         extra_bytes,
@@ -658,7 +721,7 @@ fn preflight_add<S: AsRef<str>>(
                         if is_last {
                             return Ok(AddPreflight {
                                 skip_write: false,
-                                replaced_metrics: None,
+                                replaced_metrics,
                                 created_nodes,
                                 created_bytes,
                                 extra_bytes,
@@ -676,19 +739,12 @@ fn preflight_add<S: AsRef<str>>(
                 }
 
                 if is_last {
-                    if idx < arr.len() && skip_if_isset && !arr[idx].is_null() {
-                        return Ok(AddPreflight {
-                            skip_write: true,
-                            replaced_metrics: None,
-                            created_nodes: 0,
-                            created_bytes: 0,
-                            extra_bytes: 0,
-                        });
-                    }
+                    // Array insertion always splices at `idx` (matching PHP `array_splice`), even
+                    // when `SKIP_IF_ISSET` is set.
                     extra_bytes = extra_bytes.saturating_add(usize::from(!arr.is_empty()));
                     return Ok(AddPreflight {
                         skip_write: false,
-                        replaced_metrics: None,
+                        replaced_metrics,
                         created_nodes,
                         created_bytes,
                         extra_bytes,
@@ -732,7 +788,7 @@ fn preflight_add<S: AsRef<str>>(
     })
 }
 
-fn add_mut_checked<S: AsRef<str>>(
+pub(crate) fn add_mut_checked<S: AsRef<str>>(
     current: &mut Value,
     segments: &[S],
     value: Value,
@@ -867,10 +923,6 @@ fn add_mut_checked<S: AsRef<str>>(
 
             if is_last {
                 if idx < arr.len() {
-                    if skip_if_isset && !arr[idx].is_null() {
-                        drop_value_iteratively(value);
-                        return Ok(());
-                    }
                     arr.insert(idx, value);
                 } else {
                     arr.push(value);

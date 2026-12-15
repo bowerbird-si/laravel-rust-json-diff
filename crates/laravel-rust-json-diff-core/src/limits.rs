@@ -574,12 +574,96 @@ fn u64_equals_f64(u: u64, f: f64) -> bool {
     fu == u
 }
 
+/// Iteratively clones a [`serde_json::Value`] without call-stack recursion so deeply nested
+/// pre-parsed values cannot trigger a stack overflow when cloned or exported.
+pub(crate) fn clone_value_iteratively(root: &Value) -> Value {
+    enum Frame<'a> {
+        Array {
+            iter: std::slice::Iter<'a, Value>,
+            out: Vec<Value>,
+        },
+        Object {
+            iter: serde_json::map::Iter<'a>,
+            out: Map<String, Value>,
+            pending_key: Option<String>,
+        },
+    }
+
+    fn start_value(v: &Value) -> Result<Value, Frame<'_>> {
+        match v {
+            Value::Null => Ok(Value::Null),
+            Value::Bool(b) => Ok(Value::Bool(*b)),
+            Value::Number(n) => Ok(Value::Number(n.clone())),
+            Value::String(s) => Ok(Value::String(s.clone())),
+            Value::Array(arr) => Err(Frame::Array {
+                iter: arr.iter(),
+                out: Vec::with_capacity(arr.len()),
+            }),
+            Value::Object(map) => Err(Frame::Object {
+                iter: map.iter(),
+                out: Map::with_capacity(map.len()),
+                pending_key: None,
+            }),
+        }
+    }
+
+    let mut stack: Vec<Frame<'_>> = Vec::new();
+    let mut completed = match start_value(root) {
+        Ok(scalar) => return scalar,
+        Err(frame) => {
+            stack.push(frame);
+            None
+        }
+    };
+
+    loop {
+        if let Some(val) = completed.take() {
+            match stack.last_mut() {
+                Some(Frame::Array { out, .. }) => out.push(val),
+                Some(Frame::Object { out, pending_key, .. }) => {
+                    if let Some(k) = pending_key.take() {
+                        out.insert(k, val);
+                    }
+                }
+                None => return val,
+            }
+        }
+
+        let Some(top) = stack.last_mut() else {
+            return Value::Null;
+        };
+
+        let next_child: Option<&Value> = match top {
+            Frame::Array { iter, .. } => iter.next(),
+            Frame::Object {
+                iter, pending_key, ..
+            } => iter.next().map(|(k, v)| {
+                *pending_key = Some(k.clone());
+                v
+            }),
+        };
+
+        if let Some(child) = next_child {
+            match start_value(child) {
+                Ok(scalar) => completed = Some(scalar),
+                Err(frame) => stack.push(frame),
+            }
+        } else if let Some(done) = stack.pop() {
+            completed = Some(match done {
+                Frame::Array { out, .. } => Value::Array(out),
+                Frame::Object { out, .. } => Value::Object(out),
+            });
+        }
+    }
+}
+
 /// Borrowed, iterative, type-aware JSON equality check bounded by `limits` and `budget`.
 ///
 /// - `Object` and `Array` are never equal (even when both are empty).
 /// - Arrays are compared positionally; objects are compared by member name regardless of key order.
-/// - When `exact_rfc_numbers` is `true`, numbers follow RFC 6902 §4.6 mathematical equality
-///   (`1 == 1.0`, exact 64-bit integer comparison). When `false`, integer and float types are
+/// - When `exact_rfc_numbers` is `true`, parsed `serde_json::Number` values (64-bit integers and
+///   IEEE 754 `f64` floats) compare by mathematical value without rounding 64-bit integers through
+///   `f64` (`1 == 1.0`, `2^53 + 1 != 2^53`). When `false`, integer and float types are
 ///   distinguished like PHP `===`.
 pub(crate) fn json_values_equal(
     a: &Value,

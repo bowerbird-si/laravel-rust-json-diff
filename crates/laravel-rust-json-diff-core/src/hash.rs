@@ -165,7 +165,9 @@ impl JsonHash {
             Value::Object(map) => {
                 let uri_fragment = self.options.contains(DiffOptions::JSON_URI_FRAGMENT_ID);
                 for (key, value) in map {
-                    let escaped = JsonPointer::escape_segment(key, uri_fragment);
+                    // Use PHP-compatible URI fragment escaping (`+` for space) so structural
+                    // `JsonHash` bytes match `swaggest/json-diff` across all object keys.
+                    let escaped = JsonPointer::escape_segment_php_compat(key, uri_fragment);
                     let prop_path_len = path.len().saturating_add(1).saturating_add(escaped.len());
                     self.charge_buf(allocated_bytes, prop_path_len)?;
                     let mut property_path = String::with_capacity(prop_path_len);

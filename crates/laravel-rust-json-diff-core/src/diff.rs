@@ -5,9 +5,12 @@
 
 use crate::error::{Error, LimitError};
 use crate::hash::JsonHash;
-use crate::limits::{Limits, WorkBudget, escaped_json_str_len, measure_value};
+use crate::limits::{
+    Limits, ValueMetrics, WorkBudget, clone_value_iteratively, escaped_json_str_len, measure_value,
+};
+use crate::merge_patch::find_unrepresentable_null_member;
 use crate::patch::{JsonPatch, PatchFlags, PatchOp};
-use crate::pointer::{JsonPointer, PointerFlags};
+use crate::pointer::{JsonPointer, PointerFlags, add_mut_checked, preflight_add};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::{BitOr, BitOrAssign};
@@ -108,17 +111,22 @@ pub struct JsonDiff {
     limits: Limits,
 
     merge: Option<Value>,
+    unrepresentable_merge_path: Option<String>,
 
     added: Option<Value>,
+    added_metrics: ValueMetrics,
     added_cnt: usize,
     added_paths: Vec<String>,
 
     removed: Option<Value>,
+    removed_metrics: ValueMetrics,
     removed_cnt: usize,
     removed_paths: Vec<String>,
 
     modified_original: Option<Value>,
+    modified_orig_metrics: ValueMetrics,
     modified_new: Option<Value>,
+    modified_new_metrics: ValueMetrics,
     modified_cnt: usize,
     modified_paths: Vec<String>,
     modified_diff: Vec<ModifiedPathDiff>,
@@ -161,7 +169,7 @@ impl JsonDiff {
         limits: &Limits,
     ) -> Result<Self, Error> {
         limits.validate_value(original)?;
-        limits.validate_value(new)?;
+        let new_metrics = limits.validate_value(new)?;
 
         // Bound skip_paths before copying into HashSet.
         let mut skip_bytes: usize = 0;
@@ -179,6 +187,16 @@ impl JsonDiff {
             skip_set.insert(text.to_owned());
         }
 
+        // Account for the retained `rearranged` output copy up front.
+        let initial_retained = skip_bytes.saturating_add(new_metrics.estimated_bytes);
+        if initial_retained > limits.max_document_bytes() {
+            return Err(LimitError::DocumentBytesExceeded {
+                size: initial_retained,
+                limit: limits.max_document_bytes(),
+            }
+            .into());
+        }
+
         let json_patch = if options.contains(DiffOptions::SKIP_JSON_PATCH) {
             None
         } else {
@@ -189,26 +207,37 @@ impl JsonDiff {
             Some(p)
         };
 
+        let empty_tree = ValueMetrics {
+            nodes: 1,
+            estimated_bytes: 4,
+            depth: 0,
+        };
+
         let mut diff = Self {
             options,
             skip_paths: skip_set,
             limits: *limits,
             merge: None,
+            unrepresentable_merge_path: None,
             added: None,
+            added_metrics: empty_tree,
             added_cnt: 0,
             added_paths: Vec::new(),
             removed: None,
+            removed_metrics: empty_tree,
             removed_cnt: 0,
             removed_paths: Vec::new(),
             modified_original: None,
+            modified_orig_metrics: empty_tree,
             modified_new: None,
+            modified_new_metrics: empty_tree,
             modified_cnt: 0,
             modified_paths: Vec::new(),
             modified_diff: Vec::new(),
             rearranged: Value::Null,
             json_patch,
             json_hash: None,
-            retained_bytes: skip_bytes,
+            retained_bytes: initial_retained,
             budget: WorkBudget::new(limits),
         };
 
@@ -225,18 +254,27 @@ impl JsonDiff {
         if !options.contains(DiffOptions::SKIP_JSON_MERGE_PATCH)
             && !options.contains(DiffOptions::STOP_ON_DIFF)
         {
-            diff.merge = Some(match maybe_merge {
-                Some(m) => m,
-                None => {
-                    // Unchanged document: objects produce `{}` (RFC 7396 no-op), while arrays and
-                    // scalars return themselves so applying the merge patch preserves the target.
-                    if new.is_object() {
-                        Value::Object(Map::new())
-                    } else {
-                        new.clone()
+            if let Some(unrep_path) =
+                find_unrepresentable_null_member(Some(original), &diff.rearranged, limits, &mut diff.budget)?
+            {
+                diff.merge = None;
+                diff.unrepresentable_merge_path = Some(unrep_path);
+            } else {
+                diff.merge = Some(match maybe_merge {
+                    Some(m) => m,
+                    None => {
+                        // Unchanged document: objects produce `{}` (RFC 7396 no-op), while arrays and
+                        // scalars return themselves so applying the merge patch preserves the target.
+                        if new.is_object() {
+                            diff.charge_retained(2)?;
+                            Value::Object(Map::new())
+                        } else {
+                            diff.charge_retained(new_metrics.estimated_bytes)?;
+                            clone_value_iteratively(new)
+                        }
                     }
-                }
-            });
+                });
+            }
         }
 
         Ok(diff)
@@ -358,12 +396,22 @@ impl JsonDiff {
     }
 
     /// Returns the generated RFC 7396 JSON Merge Patch value, or `None` when
-    /// [`DiffOptions::SKIP_JSON_MERGE_PATCH`] or [`DiffOptions::STOP_ON_DIFF`] was set.
+    /// [`DiffOptions::SKIP_JSON_MERGE_PATCH`] or [`DiffOptions::STOP_ON_DIFF`] was set, or when
+    /// the diff introduces or updates an object member to `null` (which RFC 7396 cannot represent
+    /// without deleting the member; inspect [`Self::unrepresentable_merge_path`]).
     ///
     /// Mirrors `JsonDiff::getMergePatch()`.
     #[must_use]
     pub const fn merge_patch(&self) -> Option<&Value> {
         self.merge.as_ref()
+    }
+
+    /// Returns the first JSON Pointer path where an object member was added or set to `null`,
+    /// making the diff unrepresentable as an RFC 7396 JSON Merge Patch (in which case
+    /// [`Self::merge_patch`] returns `None`).
+    #[must_use]
+    pub fn unrepresentable_merge_path(&self) -> Option<&str> {
+        self.unrepresentable_merge_path.as_deref()
     }
 
     fn charge_retained(&mut self, bytes: usize) -> Result<(), Error> {
@@ -398,20 +446,56 @@ impl JsonDiff {
         Ok(())
     }
 
+    /// Incrementally adds `value` into one of the partial diff trees (`added`, `removed`,
+    /// `modified_original`, `modified_new`) using its running [`ValueMetrics`] instead of
+    /// remeasuring the full accumulated tree on every insertion.
     fn add_to_opt(
-        &self,
+        &mut self,
         target: &mut Option<Value>,
+        metrics: &mut ValueMetrics,
         path_items: &[String],
-        value: Value,
+        value: &Value,
+        val_metrics: ValueMetrics,
     ) -> Result<(), Error> {
+        if path_items.len() > self.limits.max_pointer_segments() {
+            return Err(LimitError::PointerSegmentsExceeded {
+                count: path_items.len(),
+                limit: self.limits.max_pointer_segments(),
+            }
+            .into());
+        }
+        self.budget
+            .charge(val_metrics.nodes.saturating_add(path_items.len()))?;
+
+        let is_new_tree = target.is_none();
         let holder = target.get_or_insert(Value::Null);
-        JsonPointer::add_with_limits(
+        let preflight = preflight_add(
             holder,
             path_items,
-            value,
             PointerFlags::RECURSIVE_KEY_CREATION,
             &self.limits,
         )?;
+        if preflight.skip_write {
+            return Ok(());
+        }
+        let next_metrics =
+            preflight.project_metrics(*metrics, val_metrics, path_items.len(), &self.limits)?;
+        let delta_bytes = if is_new_tree {
+            next_metrics.estimated_bytes
+        } else {
+            next_metrics
+                .estimated_bytes
+                .saturating_sub(metrics.estimated_bytes)
+        };
+        self.charge_retained(delta_bytes)?;
+
+        add_mut_checked(
+            holder,
+            path_items,
+            clone_value_iteratively(value),
+            PointerFlags::RECURSIVE_KEY_CREATION,
+        )?;
+        *metrics = next_metrics;
         Ok(())
     }
 
@@ -450,23 +534,35 @@ impl JsonDiff {
                         return Ok((Value::Null, None));
                     }
 
-                    let orig_bytes = measure_value(original, &self.limits)?.estimated_bytes;
-                    let new_bytes = measure_value(new, &self.limits)?.estimated_bytes;
+                    let orig_metrics = measure_value(original, &self.limits)?;
+                    let new_metrics = measure_value(new, &self.limits)?;
+                    let orig_bytes = orig_metrics.estimated_bytes;
+                    let new_bytes = new_metrics.estimated_bytes;
                     self.charge_retained(path.len().saturating_add(16))?;
                     self.modified_paths.push(path.clone());
 
                     if add_test_ops {
-                        self.push_patch_op(PatchOp::test(path.clone(), original.clone()), orig_bytes)?;
+                        self.push_patch_op(
+                            PatchOp::test(path.clone(), clone_value_iteratively(original)),
+                            orig_bytes,
+                        )?;
                     }
-                    self.push_patch_op(PatchOp::replace(path.clone(), new.clone()), new_bytes)?;
+                    self.push_patch_op(
+                        PatchOp::replace(path.clone(), clone_value_iteratively(new)),
+                        new_bytes,
+                    )?;
 
                     let mut mod_orig = self.modified_original.take();
-                    self.add_to_opt(&mut mod_orig, path_items, original.clone())?;
+                    let mut mod_orig_m = self.modified_orig_metrics;
+                    self.add_to_opt(&mut mod_orig, &mut mod_orig_m, path_items, original, orig_metrics)?;
                     self.modified_original = mod_orig;
+                    self.modified_orig_metrics = mod_orig_m;
 
                     let mut mod_new = self.modified_new.take();
-                    self.add_to_opt(&mut mod_new, path_items, new.clone())?;
+                    let mut mod_new_m = self.modified_new_metrics;
+                    self.add_to_opt(&mut mod_new, &mut mod_new_m, path_items, new, new_metrics)?;
                     self.modified_new = mod_new;
+                    self.modified_new_metrics = mod_new_m;
 
                     if self.options.contains(DiffOptions::COLLECT_MODIFIED_DIFF) {
                         self.charge_retained(
@@ -474,15 +570,20 @@ impl JsonDiff {
                         )?;
                         self.modified_diff.push(ModifiedPathDiff {
                             path: path.clone(),
-                            original: original.clone(),
-                            new: new.clone(),
+                            original: clone_value_iteratively(original),
+                            new: clone_value_iteratively(new),
                         });
                     }
 
-                    let merge_node = if want_merge { Some(new.clone()) } else { None };
-                    return Ok((new.clone(), merge_node));
+                    let merge_node = if want_merge {
+                        self.charge_retained(new_bytes)?;
+                        Some(clone_value_iteratively(new))
+                    } else {
+                        None
+                    };
+                    return Ok((clone_value_iteratively(new), merge_node));
                 }
-                Ok((new.clone(), None))
+                Ok((clone_value_iteratively(new), None))
             }
         }
     }
@@ -529,13 +630,16 @@ impl JsonDiff {
                     return Ok((Value::Null, None));
                 }
 
+                let orig_metrics = measure_value(orig_val, &self.limits)?;
                 self.charge_retained(path.len().saturating_add(16))?;
                 self.removed_paths.push(path.clone());
                 self.push_patch_op(PatchOp::remove(path.clone()), 0)?;
 
                 let mut rem = self.removed.take();
-                self.add_to_opt(&mut rem, path_items, orig_val.clone())?;
+                let mut rem_m = self.removed_metrics;
+                self.add_to_opt(&mut rem, &mut rem_m, path_items, orig_val, orig_metrics)?;
                 self.removed = rem;
+                self.removed_metrics = rem_m;
 
                 if want_merge {
                     self.charge_retained(escaped_json_str_len(orig_key).saturating_add(6))?;
@@ -566,13 +670,16 @@ impl JsonDiff {
             path.push_str(&escaped);
             path_items.push(new_key.clone());
 
-            let val_bytes = measure_value(new_val, &self.limits)?.estimated_bytes;
+            let val_metrics = measure_value(new_val, &self.limits)?;
+            let val_bytes = val_metrics.estimated_bytes;
             self.charge_retained(path.len().saturating_add(16))?;
             self.added_paths.push(path.clone());
 
             let mut added = self.added.take();
-            self.add_to_opt(&mut added, path_items, new_val.clone())?;
+            let mut added_m = self.added_metrics;
+            self.add_to_opt(&mut added, &mut added_m, path_items, new_val, val_metrics)?;
             self.added = added;
+            self.added_metrics = added_m;
 
             if want_merge {
                 self.charge_retained(
@@ -580,10 +687,13 @@ impl JsonDiff {
                         .saturating_add(val_bytes)
                         .saturating_add(2),
                 )?;
-                merge_obj.insert(new_key.clone(), new_val.clone());
+                merge_obj.insert(new_key.clone(), clone_value_iteratively(new_val));
             }
 
-            self.push_patch_op(PatchOp::add(path.clone(), new_val.clone()), val_bytes)?;
+            self.push_patch_op(
+                PatchOp::add(path.clone(), clone_value_iteratively(new_val)),
+                val_bytes,
+            )?;
 
             path.truncate(saved_path_len);
             path_items.pop();
@@ -658,14 +768,17 @@ impl JsonDiff {
                     return Ok((Value::Null, None));
                 }
 
+                let orig_metrics = measure_value(orig_val, &self.limits)?;
                 self.charge_retained(path.len().saturating_add(16))?;
                 self.removed_paths.push(path.clone());
                 removed_offset += 1;
                 self.push_patch_op(PatchOp::remove(path.clone()), 0)?;
 
                 let mut rem = self.removed.take();
-                self.add_to_opt(&mut rem, path_items, orig_val.clone())?;
+                let mut rem_m = self.removed_metrics;
+                self.add_to_opt(&mut rem, &mut rem_m, path_items, orig_val, orig_metrics)?;
                 self.removed = rem;
+                self.removed_metrics = rem_m;
             }
 
             path.truncate(saved_path_len);
@@ -697,15 +810,21 @@ impl JsonDiff {
             path.push_str(&JsonPointer::escape_segment(&key, is_uri_fragment));
             path_items.push(key);
 
-            let val_bytes = measure_value(new_val, &self.limits)?.estimated_bytes;
+            let val_metrics = measure_value(new_val, &self.limits)?;
+            let val_bytes = val_metrics.estimated_bytes;
             self.charge_retained(path.len().saturating_add(16))?;
             self.added_paths.push(path.clone());
 
             let mut added = self.added.take();
-            self.add_to_opt(&mut added, path_items, new_val.clone())?;
+            let mut added_m = self.added_metrics;
+            self.add_to_opt(&mut added, &mut added_m, path_items, new_val, val_metrics)?;
             self.added = added;
+            self.added_metrics = added_m;
 
-            self.push_patch_op(PatchOp::add(path.clone(), new_val.clone()), val_bytes)?;
+            self.push_patch_op(
+                PatchOp::add(path.clone(), clone_value_iteratively(new_val)),
+                val_bytes,
+            )?;
 
             path.truncate(saved_path_len);
             path_items.pop();
@@ -713,9 +832,16 @@ impl JsonDiff {
 
         let rearranged_arr = Value::Array(ordered_out);
         let merge_node = if want_merge && self.diff_cnt() > diff_cnt_before {
+            let arr_metrics = measure_value(&rearranged_arr, &self.limits)?;
+            self.charge_retained(arr_metrics.estimated_bytes)?;
             let merge_arr = match &rearranged_slots {
-                Some(slots) => Value::Array(slots.values().map(|&i| new_arr[i].clone()).collect()),
-                None => Value::Array(new_arr.to_vec()),
+                Some(slots) => Value::Array(
+                    slots
+                        .values()
+                        .map(|&i| clone_value_iteratively(&new_arr[i]))
+                        .collect(),
+                ),
+                None => Value::Array(new_arr.iter().map(clone_value_iteratively).collect()),
             };
             Some(merge_arr)
         } else {

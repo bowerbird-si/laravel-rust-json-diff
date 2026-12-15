@@ -5,7 +5,7 @@ Diagnose common errors from `JsonDiff`, `JsonPatch`, `JsonMergePatch`, `JsonPoin
 ## `Error::TestFailed` when applying a patch
 
 - **Symptom:** `JsonPatch::apply` returns `Err(Error::TestFailed { op_index, path, actual_kind })` and the target document did not change.
-- **Cause:** A `test` operation checked that the document at `path` equals the expected value per RFC 6902 Section 4.6 (distinct `{}` vs `[]`, exact mathematical equality on numbers such as `1 == 1.0`), and the actual value differed. Raw document values are intentionally omitted from the error to avoid leaking sensitive payloads in logs.
+- **Cause:** A `test` operation checked that the document at `path` equals the expected value per RFC 6902 Section 4.6 (distinct `{}` vs `[]`, mathematical equality on parsed 64-bit integers and IEEE 754 `f64` floats such as `1 == 1.0` without rounding 64-bit integers through `f64`), and the actual value differed. Raw document values are intentionally omitted from the error to avoid leaking sensitive payloads in logs.
 - **Fix:** Inspect `op_index`, `path`, and `actual_kind` to locate the mismatch, re-compute the patch against the current document, or pass `DiffOptions::SKIP_TEST_OPS` when generating patches if optimistic concurrency checks are not wanted.
 
 ## `Error::Path` with `JsonPointerError::InvalidArrayIndex`

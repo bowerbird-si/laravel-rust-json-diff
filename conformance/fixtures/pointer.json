@@ -918,6 +918,25 @@
             }
         },
         {
+            "id": "pointer-add-skip-if-isset-array-splices",
+            "op": "add",
+            "doc": [
+                1
+            ],
+            "pointer": "/0",
+            "value": 2,
+            "flags": [
+                "skip_if_isset"
+            ],
+            "expected": {
+                "ok": true,
+                "doc": [
+                    2,
+                    1
+                ]
+            }
+        },
+        {
             "id": "pointer-add-without-recursive-fails-on-missing-parent",
             "op": "add",
             "doc": {},

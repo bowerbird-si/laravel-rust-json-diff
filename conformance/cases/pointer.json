@@ -296,6 +296,14 @@
       "flags": ["skip_if_isset"]
     },
     {
+      "id": "pointer-add-skip-if-isset-array-splices",
+      "op": "add",
+      "doc": [1],
+      "pointer": "/0",
+      "value": 2,
+      "flags": ["skip_if_isset"]
+    },
+    {
       "id": "pointer-add-without-recursive-fails-on-missing-parent",
       "op": "add",
       "doc": {},

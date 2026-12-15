@@ -4,8 +4,8 @@
 
 use crate::error::{Error, LimitError, bound_token};
 use crate::limits::{
-    Limits, ValueMetrics, WorkBudget, drop_value_iteratively, escaped_json_str_len, json_values_equal,
-    measure_value,
+    Limits, ValueMetrics, WorkBudget, clone_value_iteratively, drop_value_iteratively, escaped_json_str_len,
+    json_values_equal, measure_value,
 };
 use crate::pointer::JsonPointer;
 use regex::{Regex, RegexBuilder};
@@ -14,8 +14,9 @@ use serde_json::{Map, Value};
 /// Recursively replaces every node equal to `search` with `replace`, optionally filtered by a
 /// path regular expression.
 ///
-/// Mirrors PHP `Swaggest\JsonDiff\JsonValueReplace`.
-#[derive(Debug, Clone)]
+/// Mirrors PHP `Swaggest\JsonDiff\JsonValueReplace`. Node matching distinguishes JSON objects
+/// from JSON arrays (`{}` != `[]`) and uses PHP-style strict scalar equality (`1` != `1.0`).
+#[derive(Debug)]
 pub struct JsonValueReplace {
     search: Value,
     replace: Value,
@@ -23,6 +24,19 @@ pub struct JsonValueReplace {
     limits: Limits,
     affected_paths: Vec<String>,
     affected_paths_bytes: usize,
+}
+
+impl Clone for JsonValueReplace {
+    fn clone(&self) -> Self {
+        Self {
+            search: clone_value_iteratively(&self.search),
+            replace: clone_value_iteratively(&self.replace),
+            path_filter: self.path_filter.clone(),
+            limits: self.limits,
+            affected_paths: self.affected_paths.clone(),
+            affected_paths_bytes: self.affected_paths_bytes,
+        }
+    }
 }
 
 impl Drop for JsonValueReplace {

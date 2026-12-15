@@ -142,6 +142,22 @@
             }
         },
         {
+            "id": "hash-uri-fragment-space-key",
+            "op": "xor_hash",
+            "data": {
+                "a b": 1,
+                "c%d": 2
+            },
+            "options": [
+                "json_uri_fragment_id"
+            ],
+            "path": "#",
+            "expected": {
+                "hex": "2020222e70198d900ca0125a94fec6ee7cba619e6d6c126224213432356432",
+                "len": 31
+            }
+        },
+        {
             "id": "value-replace-object-unordered-match",
             "op": "value_replace",
             "data": {

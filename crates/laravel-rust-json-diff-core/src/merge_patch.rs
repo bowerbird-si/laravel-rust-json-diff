@@ -59,52 +59,97 @@ impl JsonMergePatch {
 
     /// Computes an RFC 7396 JSON Merge Patch transforming `original` into `new` while enforcing
     /// `limits`.
+    ///
+    /// Returns [`Error::UnrepresentableMergePatch`] if `new` introduces or updates any object
+    /// member (including nested members inside newly introduced objects or scalar/array-to-object
+    /// replacements) to `null`, because RFC 7396 interprets `null` object members as deletions.
     pub fn diff_with_limits(original: &Value, new: &Value, limits: &Limits) -> Result<Value, Error> {
         let diff = JsonDiff::with_limits::<&str>(original, new, DiffOptions::SKIP_JSON_PATCH, &[], limits)?;
-        // Check if any added object member is literally `null`, which RFC 7396 cannot represent.
-        if let Some(added_path) = find_unrepresentable_null_addition(original, new, limits)? {
+        if let Some(path) = diff.unrepresentable_merge_path() {
             return Err(Error::UnrepresentableMergePatch {
-                path: bound_token(&added_path),
+                path: path.to_owned(),
             });
         }
         Ok(diff.merge_patch().cloned().unwrap_or(Value::Null))
     }
 }
 
-fn find_unrepresentable_null_addition(
-    original: &Value,
+/// Checks whether transforming `original` into `new` requires setting or introducing an object
+/// member whose value is `null`, which RFC 7396 cannot represent (because `null` deletes members).
+///
+/// Uses a single bounded mutable path buffer and charges `budget` on every visited member.
+pub(crate) fn find_unrepresentable_null_member(
+    original: Option<&Value>,
     new: &Value,
     limits: &Limits,
+    budget: &mut WorkBudget,
+) -> Result<Option<String>, Error> {
+    let mut path_buf = String::new();
+    find_unrepresentable_null_member_inner(original, new, &mut path_buf, 0, limits, budget)
+}
+
+fn find_unrepresentable_null_member_inner(
+    original: Option<&Value>,
+    new: &Value,
+    path_buf: &mut String,
+    depth: usize,
+    limits: &Limits,
+    budget: &mut WorkBudget,
 ) -> Result<Option<String>, Error> {
     let max_depth = limits.effective_max_depth();
-    let mut stack: Vec<(&Value, &Value, String, usize)> = Vec::with_capacity(16);
-    stack.push((original, new, String::new(), 0));
+    if depth > max_depth {
+        return Err(LimitError::DepthExceeded { limit: max_depth }.into());
+    }
+    budget.charge(1)?;
 
-    while let Some((orig, curr, path, depth)) = stack.pop() {
-        if depth > max_depth {
-            return Err(LimitError::DepthExceeded { limit: max_depth }.into());
+    let Value::Object(new_map) = new else {
+        // Arrays and scalars are replaced wholesale in RFC 7396 (null elements or objects inside
+        // arrays are preserved verbatim without recursive object merging).
+        return Ok(None);
+    };
+
+    let orig_map = original.and_then(Value::as_object);
+    let saved_len = path_buf.len();
+
+    for (k, nv) in new_map {
+        budget.charge(1)?;
+        let escaped = crate::pointer::JsonPointer::escape_segment(k, false);
+        let next_len = saved_len.saturating_add(1).saturating_add(escaped.len());
+        if next_len > limits.max_document_bytes() {
+            return Err(LimitError::DocumentBytesExceeded {
+                size: next_len,
+                limit: limits.max_document_bytes(),
+            }
+            .into());
         }
-        if let (Value::Object(orig_map), Value::Object(new_map)) = (orig, curr) {
-            for (k, nv) in new_map {
-                let child_path = format!(
-                    "{}/{}",
-                    path,
-                    crate::pointer::JsonPointer::escape_segment(k, false)
-                );
-                match orig_map.get(k) {
-                    None if nv.is_null() => return Ok(Some(child_path)),
-                    Some(ov) if !ov.is_null() && nv.is_null() => {
-                        // Setting an existing non-null key to null is also deleted by RFC 7396!
-                        return Ok(Some(child_path));
-                    }
-                    Some(ov) if ov.is_object() && nv.is_object() => {
-                        stack.push((ov, nv, child_path, depth + 1));
-                    }
-                    _ => {}
-                }
+        path_buf.push('/');
+        path_buf.push_str(&escaped);
+
+        let orig_val = orig_map.and_then(|m| m.get(k));
+        if nv.is_null() {
+            // Unchanged `null` on an already-existing object key is omitted from the merge patch
+            // and therefore preserved; every other object `null` (newly added key, non-null->null
+            // modification, or any key inside a newly introduced object) is unrepresentable.
+            let already_null = orig_val.is_some_and(Value::is_null);
+            if !already_null {
+                let found = bound_token(path_buf);
+                path_buf.truncate(saved_len);
+                return Ok(Some(found));
+            }
+        } else if nv.is_object() {
+            // If `orig_val` is None or not an Object, passing it enters the newly-introduced-object
+            // branch (`orig_map == None`) which inspects the entire nested object subtree.
+            if let Some(found) =
+                find_unrepresentable_null_member_inner(orig_val, nv, path_buf, depth + 1, limits, budget)?
+            {
+                path_buf.truncate(saved_len);
+                return Ok(Some(found));
             }
         }
+
+        path_buf.truncate(saved_len);
     }
+
     Ok(None)
 }
 

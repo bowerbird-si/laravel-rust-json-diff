@@ -1,6 +1,6 @@
 #![no_main]
 
-use laravel_rust_json_diff_core::{JsonPatch, Limits, PatchFlags};
+use laravel_rust_json_diff_core::{Error, JsonPatch, Limits, PatchFlags};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -36,10 +36,36 @@ fuzz_target!(|data: &[u8]| {
             }
         }
 
-        let mut continue_doc = doc_orig.clone();
+        // Full continue-mode check + per-operation transactional rollback check.
         patch.set_flags(PatchFlags::STRICT_MODE);
-        let _ = patch.apply_continue_on_error_with_limits(&mut continue_doc, &limits);
-        // Transactional per-op invariant: resulting document always stays within limits.
+        let mut continue_doc = doc_orig.clone();
+        let continue_errs = patch.apply_continue_on_error_with_limits(&mut continue_doc, &limits);
         assert!(limits.validate_value(&continue_doc).is_ok());
+
+        // Compare against step-by-step atomic single-op application when no cumulative work-budget
+        // exhaustion intervened; and on every single-op failure verify exact snapshot preservation.
+        let hit_limit = continue_errs
+            .iter()
+            .any(|e| matches!(e, Error::LimitExceeded(_)));
+        let mut step_doc = doc_orig.clone();
+        let mut ref_doc = doc_orig;
+        for op in patch.operations() {
+            let mut single = JsonPatch::new();
+            single.set_flags(PatchFlags::STRICT_MODE);
+            single.op(op.clone());
+
+            let before = step_doc.clone();
+            let errs = single.apply_continue_on_error_with_limits(&mut step_doc, &limits);
+            if !errs.is_empty() {
+                // Transactional per-op invariant: a failed op in continue mode must not mutate doc.
+                assert_eq!(step_doc, before);
+            }
+            if !hit_limit {
+                let _ = single.apply_with_limits(&mut ref_doc, &limits);
+            }
+        }
+        if !hit_limit {
+            assert_eq!(continue_doc, ref_doc);
+        }
     }
 });

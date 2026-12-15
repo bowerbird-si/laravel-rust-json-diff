@@ -69,11 +69,12 @@ Regardless of caller configuration, recursion depth is clamped by an implementat
   output nodes, output bytes, staged `affected_paths` bytes, and work steps before cloning the
   replacement subtree, and stages `affected_paths` until the call succeeds.
 - **RFC 6902 `test` accuracy and atomic rollback:** `test` uses a borrowed iterative comparator
-  implementing RFC 6902 Section 4.6 (`{}` != `[]`, exact mathematical equality on numbers such as
-  `1 == 1.0` without `i64 -> f64` precision loss). In default mode (`stop_on_error = true`),
-  `JsonPatch::apply` runs on a working copy and commits only on full success (RFC 6902 Section 5).
-  In continue-on-error mode, each individual operation is transactional and any `LimitError` aborts
-  immediately without leaving the offending write applied.
+  implementing RFC 6902 Section 4.6 (`{}` != `[]`, mathematical equality on parsed 64-bit integers
+  and IEEE 754 `f64` floats such as `1 == 1.0` without rounding 64-bit integers through `f64`). In
+  default mode (`stop_on_error = true`), `JsonPatch::apply` runs on a working copy and commits only
+  on full success (RFC 6902 Section 5). In continue-on-error mode, every individual operation
+  (including `move` and `remove`) is transactional and any `LimitError` aborts immediately without
+  leaving the offending write or deletion applied.
 - **Redacted, bounded diagnostics:** `Error` variants carry only bounded metadata (`op_index`,
   `field`, `op`, `path`, `actual_kind`) and never clone or print raw document or operation values.
   Continue-on-error mode caps total retained error bytes to `max_document_bytes`.

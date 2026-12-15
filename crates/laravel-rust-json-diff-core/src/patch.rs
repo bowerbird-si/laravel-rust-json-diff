@@ -4,9 +4,13 @@
 
 use crate::error::{Error, JsonPointerError, LimitError, PathField, bound_token, value_kind};
 use crate::limits::{
-    Limits, ValueMetrics, WorkBudget, check_delta, drop_value_iteratively, json_values_equal, measure_value,
+    Limits, ValueMetrics, WorkBudget, check_delta, clone_value_iteratively, drop_value_iteratively,
+    json_values_equal, measure_value,
 };
-use crate::pointer::{JsonPointer, PointerFlags, parse_array_index_checked, parse_canonical_array_index};
+use crate::pointer::{
+    JsonPointer, PointerFlags, add_mut_checked, parse_array_index_checked, parse_canonical_array_index,
+    preflight_add,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::ops::{BitOr, BitOrAssign};
@@ -83,7 +87,7 @@ impl BitOrAssign for PatchFlags {
 /// A single RFC 6902 JSON Patch operation.
 ///
 /// Mirrors PHP `Swaggest\JsonDiff\JsonPatch\{Add, Remove, Replace, Move, Copy, Test}`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum PatchOp {
@@ -127,6 +131,46 @@ pub enum PatchOp {
         /// Expected value.
         value: Value,
     },
+}
+
+impl Clone for PatchOp {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Add { path, value } => Self::Add {
+                path: path.clone(),
+                value: clone_value_iteratively(value),
+            },
+            Self::Remove { path } => Self::Remove { path: path.clone() },
+            Self::Replace { path, value } => Self::Replace {
+                path: path.clone(),
+                value: clone_value_iteratively(value),
+            },
+            Self::Move { from, path } => Self::Move {
+                from: from.clone(),
+                path: path.clone(),
+            },
+            Self::Copy { from, path } => Self::Copy {
+                from: from.clone(),
+                path: path.clone(),
+            },
+            Self::Test { path, value } => Self::Test {
+                path: path.clone(),
+                value: clone_value_iteratively(value),
+            },
+        }
+    }
+}
+
+impl Drop for PatchOp {
+    fn drop(&mut self) {
+        match self {
+            Self::Add { value, .. } | Self::Replace { value, .. } | Self::Test { value, .. } => {
+                let owned = std::mem::replace(value, Value::Null);
+                drop_value_iteratively(owned);
+            }
+            Self::Remove { .. } | Self::Move { .. } | Self::Copy { .. } => {}
+        }
+    }
 }
 
 impl PatchOp {
@@ -232,7 +276,7 @@ impl PatchOp {
         let mut map = Map::new();
         match self {
             Self::Add { path, value } => {
-                map.insert("value".to_owned(), value.clone());
+                map.insert("value".to_owned(), clone_value_iteratively(value));
                 map.insert("op".to_owned(), Value::String("add".to_owned()));
                 map.insert("path".to_owned(), Value::String(path.clone()));
             }
@@ -241,7 +285,7 @@ impl PatchOp {
                 map.insert("path".to_owned(), Value::String(path.clone()));
             }
             Self::Replace { path, value } => {
-                map.insert("value".to_owned(), value.clone());
+                map.insert("value".to_owned(), clone_value_iteratively(value));
                 map.insert("op".to_owned(), Value::String("replace".to_owned()));
                 map.insert("path".to_owned(), Value::String(path.clone()));
             }
@@ -256,7 +300,7 @@ impl PatchOp {
                 map.insert("path".to_owned(), Value::String(path.clone()));
             }
             Self::Test { path, value } => {
-                map.insert("value".to_owned(), value.clone());
+                map.insert("value".to_owned(), clone_value_iteratively(value));
                 map.insert("op".to_owned(), Value::String("test".to_owned()));
                 map.insert("path".to_owned(), Value::String(path.clone()));
             }
@@ -671,11 +715,11 @@ fn wrap_path_err(err: JsonPointerError, operation: &PatchOp, field: PathField, o
 }
 
 /// Estimates array insert shift steps for charging against [`WorkBudget`].
-fn array_insert_shift_steps(doc: &Value, segments: &[String]) -> usize {
+fn array_insert_shift_steps(doc: &Value, segments: &[String], limits: &Limits) -> usize {
     if segments.is_empty() {
         return 1;
     }
-    let Ok(parent) = JsonPointer::get(doc, &segments[..segments.len() - 1]) else {
+    let Ok(parent) = JsonPointer::get_with_limits(doc, &segments[..segments.len() - 1], limits) else {
         return 1;
     };
     if let Value::Array(arr) = parent {
@@ -687,6 +731,30 @@ fn array_insert_shift_steps(doc: &Value, segments: &[String]) -> usize {
         }
     }
     1
+}
+
+/// Estimates removal shift steps (for array tail shifts and ordered-map `shift_remove`) BEFORE
+/// mutating `doc`.
+fn remove_shift_steps(doc: &Value, segments: &[String], limits: &Limits) -> usize {
+    if segments.is_empty() {
+        return 1;
+    }
+    let Ok(parent) = JsonPointer::get_with_limits(doc, &segments[..segments.len() - 1], limits) else {
+        return 1;
+    };
+    match parent {
+        Value::Array(arr) => {
+            let leaf = &segments[segments.len() - 1];
+            if let Some(idx) = parse_canonical_array_index(leaf)
+                && idx < arr.len()
+            {
+                return arr.len().saturating_sub(idx).max(1);
+            }
+            1
+        }
+        Value::Object(map) => map.len().max(1),
+        _ => 1,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -706,22 +774,22 @@ fn apply_single_op(
 
     match operation {
         PatchOp::Add { value, .. } => {
-            // Measure borrowed value first to avoid cloning an unvalidated programmatic Value.
+            // Measure borrowed value and run exact destination preflight BEFORE cloning.
             let val_metrics = measure_value(value, limits)?;
-            budget.charge(
-                val_metrics
-                    .nodes
-                    .saturating_add(array_insert_shift_steps(doc, &path_items)),
-            )?;
-            let next_metrics = JsonPointer::add_with_metrics(
+            budget.charge(val_metrics.nodes.saturating_add(array_insert_shift_steps(
                 doc,
                 &path_items,
-                value.clone(),
-                ptr_flags,
-                current_metrics,
                 limits,
-            )
-            .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+            )))?;
+            let preflight = preflight_add(doc, &path_items, ptr_flags, limits)
+                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+            if preflight.skip_write {
+                return Ok(current_metrics);
+            }
+            let next_metrics =
+                preflight.project_metrics(current_metrics, val_metrics, path_items.len(), limits)?;
+            add_mut_checked(doc, &path_items, clone_value_iteratively(value), ptr_flags)
+                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
             Ok(next_metrics)
         }
         PatchOp::Copy { from, .. } => {
@@ -729,51 +797,25 @@ fn apply_single_op(
                 .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
             let borrowed = JsonPointer::get_with_limits(doc, &from_items, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
-            // Validate subtree size and projected growth BEFORE cloning to stop copy bombs!
+            // Validate subtree size and exact destination delta BEFORE cloning to stop copy bombs
+            // and credit root/member overwrites accurately!
             let copied_metrics = measure_value(borrowed, limits)?;
-            budget.charge(
-                copied_metrics
-                    .nodes
-                    .saturating_add(array_insert_shift_steps(doc, &path_items)),
-            )?;
-            // Quick pre-check before cloning so we don't even allocate a giant clone if it will exceed bounds.
-            let max_depth = limits.effective_max_depth();
-            if path_items.len().saturating_add(copied_metrics.depth) > max_depth {
-                return Err(LimitError::DepthExceeded { limit: max_depth }.into());
-            }
-            if copied_metrics.nodes > limits.max_nodes() {
-                return Err(LimitError::NodesExceeded {
-                    nodes: copied_metrics.nodes,
-                    limit: limits.max_nodes(),
-                }
-                .into());
-            }
-            // Check conservative upper bound (allowing overwrite delta inside add_with_metrics).
-            let existing_at_target = JsonPointer::get_with_limits(doc, &path_items, limits)
-                .ok()
-                .and_then(|v| measure_value(v, limits).ok());
-            // Only subtract existing if target is an object member (array add inserts rather than overwrites).
-            let target_is_object_member = !path_items.is_empty()
-                && JsonPointer::get_with_limits(doc, &path_items[..path_items.len() - 1], limits)
-                    .is_ok_and(Value::is_object);
-            let displaced = if target_is_object_member {
-                existing_at_target
-            } else {
-                None
-            };
-            check_delta(
-                current_metrics,
-                displaced,
-                copied_metrics,
-                0,
-                path_items.len(),
+            budget.charge(copied_metrics.nodes.saturating_add(array_insert_shift_steps(
+                doc,
+                &path_items,
                 limits,
-            )?;
-
-            let cloned = borrowed.clone();
+            )))?;
+            let preflight = preflight_add(doc, &path_items, ptr_flags, limits)
+                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+            if preflight.skip_write {
+                return Ok(current_metrics);
+            }
             let next_metrics =
-                JsonPointer::add_with_metrics(doc, &path_items, cloned, ptr_flags, current_metrics, limits)
-                    .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+                preflight.project_metrics(current_metrics, copied_metrics, path_items.len(), limits)?;
+
+            let cloned = clone_value_iteratively(borrowed);
+            add_mut_checked(doc, &path_items, cloned, ptr_flags)
+                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
             Ok(next_metrics)
         }
         PatchOp::Move { from, .. } => {
@@ -792,7 +834,6 @@ fn apply_single_op(
             // Ensure `from` exists first so missing-source errors always report `from`.
             let borrowed = JsonPointer::get_with_limits(doc, &from_items, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
-            let moved_metrics = measure_value(borrowed, limits)?;
 
             // RFC 6902 §4.4: `from` MUST NOT be a proper prefix of `path`.
             if path_items.len() > from_items.len() && path_items[..from_items.len()] == from_items {
@@ -804,27 +845,33 @@ fn apply_single_op(
                 ));
             }
 
-            // Self-move (`from == path`) is a validated no-op.
+            // Self-move (`from == path`) is a validated no-op (checked BEFORE measuring `from`).
             if from_items == path_items {
                 return Ok(current_metrics);
             }
 
+            let moved_metrics = measure_value(borrowed, limits)?;
             let max_depth = limits.effective_max_depth();
             if path_items.len().saturating_add(moved_metrics.depth) > max_depth {
                 return Err(LimitError::DepthExceeded { limit: max_depth }.into());
             }
 
-            // Preflight destination reachability BEFORE removing `from` so failed moves never
-            // mutate `doc` (without cloning the whole document!).
+            // Charge source measurement + removal shift + insertion shift BEFORE mutating `doc`.
+            let rem_shift = remove_shift_steps(doc, &from_items, limits);
+            let ins_shift = array_insert_shift_steps(doc, &path_items, limits);
+            budget.charge(
+                moved_metrics
+                    .nodes
+                    .saturating_add(rem_shift)
+                    .saturating_add(ins_shift),
+            )?;
+
+            // Preflight destination reachability BEFORE removing `from`.
             preflight_move_destination(doc, &from_items, &path_items, ptr_flags, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
 
             let (removed, cost) = JsonPointer::remove_unchecked_holder(doc, &from_items, ptr_flags, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::From, op_index))?;
-            budget.charge(
-                cost.shift_steps
-                    .saturating_add(array_insert_shift_steps(doc, &path_items)),
-            )?;
 
             let after_remove_metrics = ValueMetrics {
                 nodes: current_metrics.nodes.saturating_sub(moved_metrics.nodes),
@@ -835,26 +882,44 @@ fn apply_single_op(
                 depth: current_metrics.depth,
             };
 
-            match JsonPointer::add_with_metrics(
-                doc,
-                &path_items,
-                removed,
-                ptr_flags,
+            // Validate post-removal destination reachability AND byte/node/depth budget BEFORE
+            // committing; if anything fails, restore `removed` back to `from_items` so continue
+            // mode never loses data on a failed move!
+            let preflight = match preflight_add(doc, &path_items, ptr_flags, limits) {
+                Ok(p) => p,
+                Err(e) => {
+                    JsonPointer::restore_removed_at(doc, &from_items, removed);
+                    return Err(wrap_path_err(e, operation, PathField::Path, op_index));
+                }
+            };
+            let next_metrics = match preflight.project_metrics(
                 after_remove_metrics,
+                moved_metrics,
+                path_items.len(),
                 limits,
             ) {
-                Ok(next_metrics) => Ok(next_metrics),
-                Err(e) => Err(wrap_path_err(e, operation, PathField::Path, op_index)),
-            }
+                Ok(m) => m,
+                Err(e) => {
+                    JsonPointer::restore_removed_at(doc, &from_items, removed);
+                    return Err(e.into());
+                }
+            };
+
+            add_mut_checked(doc, &path_items, removed, ptr_flags)
+                .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
+            Ok(next_metrics)
         }
         PatchOp::Remove { .. } => {
             let borrowed = JsonPointer::get_with_limits(doc, &path_items, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
             let removed_metrics = measure_value(borrowed, limits)?;
+            // Charge measurement + shift work BEFORE mutating `doc` so continue mode never
+            // deletes an element when hitting `WorkBudgetExceeded`.
+            let rem_shift = remove_shift_steps(doc, &path_items, limits);
+            budget.charge(removed_metrics.nodes.saturating_add(rem_shift))?;
             let (removed, cost) = JsonPointer::remove_unchecked_holder(doc, &path_items, ptr_flags, limits)
                 .map_err(|e| wrap_path_err(e, operation, PathField::Path, op_index))?;
             drop_value_iteratively(removed);
-            budget.charge(cost.shift_steps)?;
             Ok(ValueMetrics {
                 nodes: current_metrics.nodes.saturating_sub(removed_metrics.nodes),
                 estimated_bytes: current_metrics

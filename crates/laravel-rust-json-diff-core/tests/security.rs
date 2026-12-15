@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 fn nested_object(depth: usize) -> Value {
     let mut v = json!(1);
     for _ in 0..depth {
-        v = json!({ "a": v });
+        let mut map = serde_json::Map::with_capacity(1);
+        map.insert("a".to_owned(), v);
+        v = Value::Object(map);
     }
     v
 }
@@ -469,4 +471,176 @@ fn value_replace_enforces_pre_clone_bytes_depth_regex_and_stages_paths() {
         depth_replacer.process(&json!({"a": "x"})),
         Err(Error::LimitExceeded(LimitError::DepthExceeded { limit: 3 }))
     ));
+
+    // Strict scalar equality: `1` does NOT match `1.0`, while `{}` does NOT match `[]`.
+    let mut strict_replacer = JsonValueReplace::new(json!(1), json!(99));
+    let strict_out = strict_replacer
+        .process(&json!({"int": 1, "float": 1.0}))
+        .expect("strict scalar replace");
+    assert_eq!(strict_out, json!({"int": 99, "float": 1.0}));
+    assert_eq!(strict_replacer.affected_paths(), ["/int"]);
+}
+
+#[test]
+fn continue_mode_remove_and_move_never_lose_data_on_failure() {
+    // Removing /0 from [1, 2] with a 1-step work budget must return WorkBudgetExceeded and leave [1, 2].
+    let mut arr = json!([1, 2]);
+    let mut rm_patch = JsonPatch::new();
+    rm_patch.op(PatchOp::remove("/0"));
+    let tiny_work = Limits::default().with_max_work_steps(1);
+    let errs = rm_patch.apply_continue_on_error_with_limits(&mut arr, &tiny_work);
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(
+        errs[0],
+        Error::LimitExceeded(LimitError::WorkBudgetExceeded { .. })
+    ));
+    assert_eq!(
+        arr,
+        json!([1, 2]),
+        "failed remove in continue mode must not delete data"
+    );
+
+    // Moving a member to a much longer key that exceeds max_document_bytes must restore/preserve source!
+    let mut obj = json!({"a": 1});
+    let mut mv_patch = JsonPatch::new();
+    mv_patch.op(PatchOp::r#move("/a", "/very_long_destination_key_name"));
+    let tight_bytes = Limits::default().with_max_document_bytes(16);
+    let mv_errs = mv_patch.apply_continue_on_error_with_limits(&mut obj, &tight_bytes);
+    assert_eq!(mv_errs.len(), 1);
+    assert!(matches!(
+        mv_errs[0],
+        Error::LimitExceeded(LimitError::DocumentBytesExceeded { .. })
+    ));
+    assert_eq!(
+        obj,
+        json!({"a": 1}),
+        "failed move in continue mode must not drop the source key"
+    );
+
+    // Self-move on a wide subtree is a validated no-op that does NOT measure the subtree.
+    let mut wide = json!({"big": (0..100).collect::<Vec<_>>()});
+    let mut self_mv = JsonPatch::new();
+    self_mv.op(PatchOp::r#move("/big", "/big"));
+    let self_limits = Limits::default().with_max_work_steps(2);
+    self_mv
+        .apply_with_limits(&mut wide, &self_limits)
+        .expect("self-move must not measure source subtree");
+}
+
+#[test]
+fn merge_patch_rejects_nested_and_type_transition_null_members_consistently() {
+    // Nested null inside newly introduced object: {} -> {"a": {"b": null}}
+    let err = JsonMergePatch::diff(&json!({}), &json!({"a": {"b": null}}))
+        .expect_err("nested null member inside new object is unrepresentable");
+    assert!(matches!(err, Error::UnrepresentableMergePatch { ref path } if path == "/a/b"));
+
+    let diff = JsonDiff::new(&json!({}), &json!({"a": {"b": null}}), DiffOptions::NONE).expect("diff");
+    assert!(
+        diff.merge_patch().is_none(),
+        "JsonDiff::merge_patch() must not return a lossy patch"
+    );
+    assert_eq!(diff.unrepresentable_merge_path(), Some("/a/b"));
+
+    // Scalar/array replaced by object containing a null member
+    let err_scalar = JsonMergePatch::diff(&json!(1), &json!({"k": null}))
+        .expect_err("scalar -> object with null is unrepresentable");
+    assert!(matches!(err_scalar, Error::UnrepresentableMergePatch { ref path } if path == "/k"));
+
+    let err_arr = JsonMergePatch::diff(&json!([1]), &json!({"nested": {"x": null}}))
+        .expect_err("array -> nested object with null is unrepresentable");
+    assert!(matches!(err_arr, Error::UnrepresentableMergePatch { ref path } if path == "/nested/x"));
+
+    // Null inside an array IS representable because RFC 7396 replaces arrays wholesale.
+    let mp = JsonMergePatch::diff(&json!({}), &json!({"arr": [null, {"x": null}]}))
+        .expect("array containing null is representable");
+    let mut applied = json!({});
+    JsonMergePatch::apply(&mut applied, &mp).expect("apply");
+    assert_eq!(applied, json!({"arr": [null, {"x": null}]}));
+}
+
+#[test]
+fn copy_root_credit_null_conversion_and_diff_retained_budget_are_exact() {
+    // Copying /a onto root "" must credit the displaced root so an in-budget root overwrite succeeds!
+    let mut doc = json!({"a": "hello", "b": "world"}); // 27 bytes
+    let mut copy_root = JsonPatch::new();
+    copy_root.op(PatchOp::copy("/a", ""));
+    let tight = Limits::default().with_max_document_bytes(30);
+    copy_root
+        .apply_with_limits(&mut doc, &tight)
+        .expect("root overwrite must credit displaced root");
+    assert_eq!(doc, json!("hello"));
+
+    // Copying to a long key must fail BEFORE cloning/writing when destination key pushes over budget.
+    let mut doc2 = json!({"a": "hello"}); // 13 bytes
+    let mut copy_long = JsonPatch::new();
+    copy_long.op(PatchOp::copy("/a", "/extremely_long_key_name"));
+    assert!(matches!(
+        copy_long.apply_with_limits(&mut doc2, &Limits::default().with_max_document_bytes(24)),
+        Err(Error::LimitExceeded(LimitError::DocumentBytesExceeded { .. }))
+    ));
+    assert_eq!(doc2, json!({"a": "hello"}));
+
+    // Direct recursive pointer add converting `null` -> `{"a":1}` (exactly 7 bytes) must not
+    // double-count the displaced `null` (4 bytes).
+    let mut holder = Value::Null;
+    JsonPointer::add_with_limits(
+        &mut holder,
+        &["a"],
+        json!(1),
+        PointerFlags::RECURSIVE_KEY_CREATION,
+        &Limits::default().with_max_document_bytes(7),
+    )
+    .expect("exact 7-byte null-to-object conversion must fit in 7-byte budget");
+    assert_eq!(holder, json!({"a": 1}));
+
+    // Diff retained-byte budget accounts for `rearranged` + `added`/`merge_patch` copies!
+    let mut big_obj = serde_json::Map::new();
+    big_obj.insert("k".to_owned(), json!("x".repeat(88))); // ~96 bytes
+    let big_val = Value::Object(big_obj);
+    let diff_budget = Limits::default().with_max_document_bytes(128);
+    assert!(matches!(
+        JsonDiff::with_limits::<&str>(&json!({}), &big_val, DiffOptions::NONE, &[], &diff_budget),
+        Err(Error::LimitExceeded(LimitError::DocumentBytesExceeded {
+            limit: 128,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn deep_owned_patch_op_and_replacer_clone_export_and_drop_without_stack_overflow() {
+    let deep = nested_object(5_000);
+    let op = PatchOp::add("/a", deep);
+    let cloned_op = op.clone();
+    let exported = cloned_op.to_value();
+    let mut patch = JsonPatch::new();
+    patch.op(cloned_op);
+    let exported_patch = patch.export();
+    assert!(exported.is_object());
+    assert!(exported_patch.is_array());
+    // Drop deep values iteratively without overflowing the stack.
+    drop(op);
+    drop(patch);
+    drop_deep_value(exported);
+    drop_deep_value(exported_patch);
+
+    let replacer = JsonValueReplace::new(nested_object(5_000), nested_object(5_000));
+    let cloned_replacer = replacer.clone();
+    drop(cloned_replacer);
+    drop(replacer);
+}
+
+fn drop_deep_value(root: Value) {
+    let mut stack = vec![root];
+    while let Some(v) = stack.pop() {
+        match v {
+            Value::Array(arr) => stack.extend(arr),
+            Value::Object(map) => {
+                for (_, child) in map {
+                    stack.push(child);
+                }
+            }
+            _ => {}
+        }
+    }
 }

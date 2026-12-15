@@ -1,6 +1,6 @@
 #![no_main]
 
-use laravel_rust_json_diff_core::{DiffOptions, JsonDiff, JsonHash, Limits};
+use laravel_rust_json_diff_core::{DiffOptions, Error, JsonDiff, JsonHash, JsonMergePatch, Limits};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -47,14 +47,30 @@ fuzz_target!(|data: &[u8]| {
         opts |= DiffOptions::SKIP_TEST_OPS;
     }
 
-    if let Ok(diff) = JsonDiff::with_limits::<&str>(&orig, &new_val, opts, &[], &limits) {
-        if !opts.contains(DiffOptions::STOP_ON_DIFF)
-            && let Some(patch) = diff.patch()
-        {
+    if let Ok(diff) = JsonDiff::with_limits::<&str>(&orig, &new_val, opts, &[], &limits)
+        && !opts.contains(DiffOptions::STOP_ON_DIFF)
+    {
+        if let Some(patch) = diff.patch() {
             let mut copy = orig.clone();
-            if patch.apply_with_limits(&mut copy, &limits).is_ok() {
-                assert_eq!(&copy, diff.rearranged());
+            match patch.apply_with_limits(&mut copy, &limits) {
+                Ok(()) => assert_eq!(&copy, diff.rearranged()),
+                Err(Error::LimitExceeded(_)) => {}
+                Err(err) => panic!("generated RFC 6902 patch failed unexpectedly: {err}"),
             }
+        }
+
+        if let Some(mp) = diff.merge_patch() {
+            let mut merged = orig.clone();
+            match JsonMergePatch::apply_with_limits(&mut merged, mp, &limits) {
+                Ok(()) => assert_eq!(&merged, diff.rearranged()),
+                Err(Error::LimitExceeded(_)) => {}
+                Err(err) => panic!("generated RFC 7396 merge patch failed unexpectedly: {err}"),
+            }
+        } else {
+            assert!(
+                diff.unrepresentable_merge_path().is_some(),
+                "merge_patch() may only be None when unrepresentable"
+            );
         }
     }
 

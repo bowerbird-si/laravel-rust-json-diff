@@ -23,7 +23,7 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 148
+count = 150
 source = "self"
 
 [parity]
@@ -375,7 +375,7 @@ id = "patch.apply.test_rfc6902_equality"
 upstream = "JsonPatch::apply() test operation equality semantics (RFC 6902 Section 4.6)"
 status = "diverged"
 core = false
-reason = "Rust evaluates test operations with RFC 6902 Section 4.6 equality: {} and [] are distinct container types and JSON numbers compare by exact mathematical value (1 equals 1.0 without f64 rounding of large integers), whereas PHP delegates to JsonDiff which treats {} == [] and rejects 1 vs 1.0."
+reason = "Rust evaluates test operations per RFC 6902 Section 4.6: {} and [] are distinct container types and parsed serde_json::Number values (64-bit signed/unsigned integers and IEEE 754 f64 floats) compare by mathematical value without rounding 64-bit integers through f64 (1 == 1.0, 2^53 + 1 != 2^53), whereas PHP delegates to JsonDiff which treats {} == [] and rejects 1 vs 1.0. Fractional literals parsed via serde_json retain IEEE 754 f64 precision."
 tests = [
   "crates/laravel-rust-json-diff-core/tests/security.rs::patch_test_distinguishes_empty_object_from_empty_array_and_rolls_back",
   "crates/laravel-rust-json-diff-core/tests/security.rs::patch_test_follows_rfc6902_numeric_equality_without_i64_rounding",
@@ -488,9 +488,10 @@ id = "merge_patch.diff.unchanged_and_null_members"
 upstream = "JsonDiff::getMergePatch() on unchanged non-object roots and newly added null object members"
 status = "diverged"
 core = false
-reason = "For unchanged non-object roots (scalars or arrays), Rust returns the target value rather than PHP's {} (which would turn the scalar or array into an empty object on apply). JsonMergePatch::diff also returns Error::UnrepresentableMergePatch when adding or replacing an object member with null because RFC 7396 reserves null for member deletion."
+reason = "For unchanged non-object roots (scalars or arrays), Rust returns the target value rather than PHP's {} (which would turn the scalar or array into an empty object on apply). When any object member (including nested members inside newly introduced objects or scalar/array-to-object replacements) is introduced or updated to null, JsonMergePatch::diff returns Error::UnrepresentableMergePatch and JsonDiff::merge_patch() returns None (recording unrepresentable_merge_path()) because RFC 7396 reserves null for deletion."
 tests = [
   "crates/laravel-rust-json-diff-core/tests/security.rs::rfc7396_edge_cases_and_unrepresentable_null_addition",
+  "crates/laravel-rust-json-diff-core/tests/security.rs::merge_patch_rejects_nested_and_type_transition_null_members_consistently",
 ]
 
 # ---------------------------------------------------------------------------
@@ -596,6 +597,7 @@ core = false
 tests = [
   "crates/laravel-rust-json-diff-core/tests/conformance.rs::error_metadata_accessors_and_pointer_flags_work",
   "conformance/fixtures/pointer.json#pointer-add-skip-if-isset-preserves-existing",
+  "conformance/fixtures/pointer.json#pointer-add-skip-if-isset-array-splices",
 ]
 
 [[ability]]
@@ -662,6 +664,7 @@ tests = [
   "conformance/fixtures/hash-and-replace.json#hash-default-array-order-sensitive-a",
   "conformance/fixtures/hash-and-replace.json#hash-rearrange-array-order-insensitive-a",
   "conformance/fixtures/hash-and-replace.json#hash-uri-fragment-escaping",
+  "conformance/fixtures/hash-and-replace.json#hash-uri-fragment-space-key",
 ]
 
 [[ability]]

@@ -52,6 +52,13 @@
       "path": "#"
     },
     {
+      "id": "hash-uri-fragment-space-key",
+      "op": "xor_hash",
+      "data": {"a b": 1, "c%d": 2},
+      "options": ["json_uri_fragment_id"],
+      "path": "#"
+    },
+    {
       "id": "value-replace-object-unordered-match",
       "op": "value_replace",
       "data": {
