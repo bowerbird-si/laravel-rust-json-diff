@@ -1,0 +1,13 @@
+{
+    "name": "bowerbird-si/laravel-rust-json-diff-conformance",
+    "description": "The PHP oracle for laravel-rust-json-diff's conformance fixtures.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "swaggest/json-diff": "v3.12.1"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
