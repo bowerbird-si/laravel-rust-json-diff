@@ -54,8 +54,15 @@ impl Default for Limits {
 impl Limits {
     /// Creates a new `Limits` initialized to the default safe bounds.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self {
+            max_depth: DEFAULT_MAX_DEPTH,
+            max_document_bytes: DEFAULT_MAX_DOCUMENT_BYTES,
+            max_nodes: DEFAULT_MAX_NODES,
+            max_patch_ops: DEFAULT_MAX_PATCH_OPS,
+            max_pointer_segments: DEFAULT_MAX_POINTER_SEGMENTS,
+            max_regex_size: DEFAULT_MAX_REGEX_SIZE,
+        }
     }
 
     /// Sets the maximum nesting depth.

@@ -56,12 +56,12 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-json-diff/blob/main
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-json-diff` | none | — | — | 1.99 |
+| `laravel-rust-json-diff` | `laravel-rust` 0.3 | 0.3.0 | 0.3.0 | 1.99 |
 | `laravel-rust-json-diff-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-20 tests · 133 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
+25 tests · 133 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
