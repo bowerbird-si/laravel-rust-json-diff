@@ -12,7 +12,7 @@ It compares JSON documents while preserving key order, rearranges arrays to mini
 
 ```toml
 [dependencies]
-laravel-rust-json-diff = "0.1"
+laravel-rust-json-diff = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
 ```
 
@@ -98,14 +98,14 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Installation and configuration
 
-Use `laravel-rust-json-diff` with `JsonDiffServiceProvider` in Laravel for Rust 0.3, or `laravel-rust-json-diff-core` standalone without the framework. Configure default options and resource limits via `JSON_DIFF_*` environment variables or `Limits`. See the [getting started guide](docs/getting-started.md) and [configuration reference](docs/configuration.md).
+Use `laravel-rust-json-diff` with `JsonDiffServiceProvider` in Laravel for Rust 0.4, or `laravel-rust-json-diff-core` standalone without the framework. Configure default options and resource limits via `JSON_DIFF_*` environment variables or `Limits`. See the [getting started guide](docs/getting-started.md) and [configuration reference](docs/configuration.md).
 
 ## Compatibility
 
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-json-diff` | `laravel-rust` 0.3 | 0.3.0 | 0.3.0 | 1.99 |
+| `laravel-rust-json-diff` | `laravel-rust` 0.4 | 0.4.0 | 0.4.0 | 1.99 |
 | `laravel-rust-json-diff-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 

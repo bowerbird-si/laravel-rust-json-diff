@@ -24,7 +24,7 @@ text = "Enforces configurable depth, document byte size, node count, patch op co
 
 [[feature]]
 title = "Framework-free core crate"
-text = "Use laravel-rust-json-diff-core standalone in any Rust binary or service, or wire JsonDiffServiceProvider into Laravel for Rust 0.3."
+text = "Use laravel-rust-json-diff-core standalone in any Rust binary or service, or wire JsonDiffServiceProvider into Laravel for Rust 0.4."
 
 [[example]]
 title = "Diff, rearrange, and apply RFC 6902 patch"
