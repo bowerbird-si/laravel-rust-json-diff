@@ -5,7 +5,7 @@ Install `laravel-rust-json-diff` in a Laravel for Rust application or depend dir
 ## Prerequisites
 
 - Rust 1.99 or newer (edition 2024).
-- `laravel-rust` 0.4 when using the Laravel service provider and configuration adapter.
+- `laravel-rust` 0.5 when using the Laravel service provider and configuration adapter.
 
 ## Installation
 
@@ -13,7 +13,7 @@ Add the adapter crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust-json-diff = "0.2"
+laravel-rust-json-diff = "0.3"
 serde_json = { version = "1", features = ["preserve_order"] }
 ```
 
@@ -21,7 +21,7 @@ If you do not need Laravel integration, depend on the framework-free core crate 
 
 ```toml
 [dependencies]
-laravel-rust-json-diff-core = "0.2"
+laravel-rust-json-diff-core = "0.3"
 serde_json = { version = "1", features = ["preserve_order"] }
 ```
 

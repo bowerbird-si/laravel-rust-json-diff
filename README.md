@@ -1,7 +1,7 @@
 # laravel-rust-json-diff
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-json-diff/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-json-diff/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-json-diff?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-json-diff) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-json-diff?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-json-diff) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20150%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-json-diff/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-json-diff/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-json-diff?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-json-diff) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-json-diff?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-json-diff) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20150%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Rust port of [`swaggest/json-diff`](https://github.com/swaggest/json-diff): JSON diff, rearrange, RFC 6902 patch, RFC 7396 merge patch, and RFC 6901 pointer.
@@ -12,7 +12,7 @@ It compares JSON documents while preserving key order, rearranges arrays to mini
 
 ```toml
 [dependencies]
-laravel-rust-json-diff = "0.2"
+laravel-rust-json-diff = "0.3"
 serde_json = { version = "1", features = ["preserve_order"] }
 ```
 
@@ -98,14 +98,14 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Installation and configuration
 
-Use `laravel-rust-json-diff` with `JsonDiffServiceProvider` in Laravel for Rust 0.4, or `laravel-rust-json-diff-core` standalone without the framework. Configure default options and resource limits via `JSON_DIFF_*` environment variables or `Limits`. See the [getting started guide](docs/getting-started.md) and [configuration reference](docs/configuration.md).
+Use `laravel-rust-json-diff` with `JsonDiffServiceProvider` in Laravel for Rust 0.5, or `laravel-rust-json-diff-core` standalone without the framework. Configure default options and resource limits via `JSON_DIFF_*` environment variables or `Limits`. See the [getting started guide](docs/getting-started.md) and [configuration reference](docs/configuration.md).
 
 ## Compatibility
 
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-json-diff` | `laravel-rust` 0.4 | 0.4.0 | 0.4.0 | 1.99 |
+| `laravel-rust-json-diff` | `laravel-rust` 0.5 | 0.5.0 | 0.5.0 | 1.99 |
 | `laravel-rust-json-diff-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 
